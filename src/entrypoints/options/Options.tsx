@@ -226,6 +226,17 @@ export function Options() {
               onChange={(v) => set({ uiMode: v ?? 'sidepanel' })}
             />
           </Row>
+          <Row label="Space 栏显示" hint="顶部 Space 栏里每个 Space 显示什么。当前 Space 只显示图标，因为下面的标题行已经写了它的名字。">
+            <Select
+              value={s.spaceBarLabel}
+              options={[
+                ['name', '图标 + 名字'],
+                ['initial', '图标 + 名字的第一个字'],
+                ['none', '只显示图标'],
+              ]}
+              onChange={(v) => set({ spaceBarLabel: v ?? 'name' })}
+            />
+          </Row>
           <Row
             label="长列表虚拟滚动"
             hint="默认关闭：所有条目都渲染，拖拽时其他条目会平滑让位，也能用键盘拖拽。条目上万、觉得卡时再开启：只渲染看得见的行，拖拽改用浏览器原生方式（没有让位动画）。"

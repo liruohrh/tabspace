@@ -31,6 +31,8 @@ export interface Settings {
   paletteEnabled: boolean;
   /** 界面位置：侧边栏；固定标签页（像 OneTab，钉在标签栏最左边）；两者都用 */
   uiMode: 'sidepanel' | 'pinnedTab' | 'both';
+  /** 顶部 Space 栏里（非当前的）Space 怎么显示：图标 + 名字；只有图标；图标 + 名字的第一个字。当前 Space 总是只显示图标 */
+  spaceBarLabel: 'name' | 'none' | 'initial';
   /** 长列表虚拟滚动：只渲染看得见的行（条目上万时更流畅），拖拽改用浏览器原生方式 */
   virtualList: boolean;
   /** 调试模式：额外记录每个标签事件的详细日志 */
@@ -54,6 +56,7 @@ export const DEFAULT_SETTINGS: Settings = {
   keepAliveRules: [],
   paletteEnabled: false,
   uiMode: 'sidepanel',
+  spaceBarLabel: 'name',
   virtualList: false,
   debugMode: false,
   bridgeEnabled: false,

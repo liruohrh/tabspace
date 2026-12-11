@@ -605,6 +605,7 @@ export function App() {
             setSelected(new Set());
           }}
           onReorder={(id, before) => void guard(() => call('reorderSpace', id, before))}
+          label={settings?.spaceBarLabel}
         />
       )}
 

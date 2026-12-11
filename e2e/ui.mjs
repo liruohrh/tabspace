@@ -100,7 +100,12 @@ try {
   await panel.getByTitle('菜单').click();
   await panel.locator('[data-menu]').getByText('新建分组').click();
   await panel.getByLabel('名称', { exact: true }).fill('读书');
-  await panel.getByRole('button', { name: '📚' }).click();
+  // 图标搜索
+  await panel.getByLabel('搜索图标').fill('读书');
+  const results = panel.getByTestId('icon-search-results');
+  check(await results.getByRole('button', { name: '📚' }).isVisible(), '搜索「读书」能找到 📚');
+  check(!(await results.getByRole('button', { name: '🎮' }).isVisible()), '搜索结果里没有不相关的图标');
+  await results.getByRole('button', { name: '📚' }).click();
   await panel.getByRole('button', { name: '#10b981' }).click();
   await panel.screenshot({ path: 'e2e/ui-group-editor.png' });
   await panel.getByRole('button', { name: '确定' }).click();
@@ -166,6 +171,24 @@ try {
   await panel.locator('button[title^="默认"]').click();
   await sleep(500);
   check(!(await panel.getByText('切换 Space 时，当前 Space 已打开的标签怎么处理？').isVisible()), '第二次切换不再询问');
+
+  // Space 栏：非当前 Space 默认显示「图标 + 名字」，当前 Space 只显示图标
+  // 只看名字标签（emoji 图标本身也是文字，不能直接取整个按钮的文字）
+  const barText = async (name) => {
+    const label = panel.locator(`button[title^="${name}"]`).first().locator('span.truncate');
+    return (await label.count()) ? (await label.innerText()).trim() : '';
+  };
+  check((await barText('个人')) === '个人', 'Space 栏默认显示图标 + 名字');
+  check((await barText('默认')) === '', '当前 Space 在 Space 栏只显示图标');
+  const setLabel = (v) => panel.evaluate((v) => chrome.storage.sync.get('settings').then((r) => chrome.storage.sync.set({ settings: { ...r.settings, spaceBarLabel: v } })), v);
+  await setLabel('initial');
+  await sleep(300);
+  check((await barText('个人')) === '个', 'Space 栏可设为图标 + 第一个字');
+  await setLabel('none');
+  await sleep(300);
+  check((await barText('个人')) === '', 'Space 栏可设为只显示图标');
+  await setLabel('name');
+  await sleep(300);
 
   // 右键菜单：移到分组 / 移到 Space 分开
   await panel.getByText('页面 alpha').click({ button: 'right' });

@@ -1,5 +1,6 @@
-import { Upload } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { Search, Upload } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import { searchIcons } from '../../core/autoStyle';
 import type { SpaceIcon } from '../../core/model';
 import { t } from '../../i18n/zh';
 import { Button, Dialog, cn } from '../../ui/primitives';
@@ -30,6 +31,7 @@ export function IconEditor({ title, initial, nameEditable = true, allowNoIcon = 
   const [name, setName] = useState(initial.name);
   const [icon, setIconState] = useState<SpaceIcon | null>(initial.icon);
   const [iconPicked, setIconPicked] = useState(false);
+  const [query, setQuery] = useState('');
   const [color, setColor] = useState(colorOf(initial.color || SPACE_COLORS[0]));
   const [tab, setTab] = useState<'emoji' | 'lucide' | 'image'>(icon?.kind ?? 'emoji');
   const [err, setErr] = useState('');
@@ -39,6 +41,40 @@ export function IconEditor({ title, initial, nameEditable = true, allowNoIcon = 
   const setIcon = (i: SpaceIcon | null) => {
     setIconState(i);
     setIconPicked(true);
+  };
+
+  const q = query.trim().toLowerCase();
+  const hits = useMemo(() => {
+    if (!q) return null;
+    // emoji：关键词命中，或者类别名（工作、学习…）命中
+    const emoji = [...new Set([...searchIcons(q, 'emoji'), ...EMOJI_GROUPS.filter(([g]) => g.includes(q)).flatMap(([, list]) => list)])];
+    const lucide = searchIcons(q, 'lucide').filter((n) => n in LUCIDE_ICONS);
+    return { emoji, lucide };
+  }, [q]);
+
+  const emojiButton = (e: string) => (
+    <button
+      type="button"
+      key={e}
+      onClick={() => setIcon({ kind: 'emoji', value: e })}
+      className={cn('flex h-8 items-center justify-center rounded text-lg hover:bg-zinc-100 dark:hover:bg-zinc-800', icon?.kind === 'emoji' && icon.value === e && 'bg-indigo-100 ring-1 ring-indigo-400 dark:bg-indigo-900/50')}
+    >
+      {e}
+    </button>
+  );
+  const lucideButton = (n: string) => {
+    const C = LUCIDE_ICONS[n];
+    return (
+      <button
+        type="button"
+        key={n}
+        title={n}
+        onClick={() => setIcon({ kind: 'lucide', value: n })}
+        className={cn('flex h-8 items-center justify-center rounded hover:bg-zinc-100 dark:hover:bg-zinc-800', icon?.kind === 'lucide' && icon.value === n && 'bg-indigo-100 ring-1 ring-indigo-400 dark:bg-indigo-900/50')}
+      >
+        <C size={17} style={{ color }} />
+      </button>
+    );
   };
 
   const submit = () => {
@@ -76,6 +112,22 @@ export function IconEditor({ title, initial, nameEditable = true, allowNoIcon = 
         </div>
         {err && <div className="text-xs text-red-600">{err}</div>}
 
+        <label className="flex items-center gap-1.5 rounded-md border border-zinc-300 px-2 py-1 focus-within:border-indigo-500 dark:border-zinc-600">
+          <Search size={13} className="shrink-0 text-zinc-400" />
+          <input
+            type="search"
+            aria-label="搜索图标"
+            placeholder="搜索图标：游戏、笔记、code…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              // 搜索框里按回车不提交表单
+              if (e.key === 'Enter') e.preventDefault();
+            }}
+            className="min-w-0 flex-1 bg-transparent text-[13px] outline-none"
+          />
+        </label>
+
         <div className="flex gap-1 text-xs">
           {(
             [
@@ -87,8 +139,11 @@ export function IconEditor({ title, initial, nameEditable = true, allowNoIcon = 
             <button
               type="button"
               key={k}
-              onClick={() => setTab(k)}
-              className={cn('whitespace-nowrap rounded-md px-2 py-1', tab === k ? 'bg-zinc-200 font-medium dark:bg-zinc-700' : 'text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800')}
+              onClick={() => {
+                setTab(k);
+                setQuery('');
+              }}
+              className={cn('whitespace-nowrap rounded-md px-2 py-1', tab === k && !hits ? 'bg-zinc-200 font-medium dark:bg-zinc-700' : 'text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800')}
             >
               {l}
             </button>
@@ -106,25 +161,32 @@ export function IconEditor({ title, initial, nameEditable = true, allowNoIcon = 
         </div>
 
         <div className="h-52 overflow-y-auto rounded-md border border-zinc-200 p-1.5 dark:border-zinc-700">
-          {tab === 'emoji' &&
+          {hits && (
+            <div data-testid="icon-search-results">
+              {hits.emoji.length > 0 && (
+                <div className="mb-1.5">
+                  <div className="px-1 pb-0.5 text-[11px] text-zinc-400">Emoji</div>
+                  <div className="grid grid-cols-8 gap-0.5">{hits.emoji.map(emojiButton)}</div>
+                </div>
+              )}
+              {hits.lucide.length > 0 && (
+                <div className="mb-1.5">
+                  <div className="px-1 pb-0.5 text-[11px] text-zinc-400">图标</div>
+                  <div className="grid grid-cols-8 gap-0.5">{hits.lucide.map(lucideButton)}</div>
+                </div>
+              )}
+              {!hits.emoji.length && !hits.lucide.length && <div className="p-4 text-center text-xs text-zinc-400">没有找到“{query.trim()}”相关的图标</div>}
+            </div>
+          )}
+          {!hits &&
+            tab === 'emoji' &&
             EMOJI_GROUPS.map(([g, list]) => (
               <div key={g} className="mb-1.5">
                 <div className="px-1 pb-0.5 text-[11px] text-zinc-400">{g}</div>
-                <div className="grid grid-cols-8 gap-0.5">
-                  {list.map((e) => (
-                    <button
-                      type="button"
-                      key={e}
-                      onClick={() => setIcon({ kind: 'emoji', value: e })}
-                      className={cn('flex h-8 items-center justify-center rounded text-lg hover:bg-zinc-100 dark:hover:bg-zinc-800', icon?.kind === 'emoji' && icon.value === e && 'bg-indigo-100 ring-1 ring-indigo-400 dark:bg-indigo-900/50')}
-                    >
-                      {e}
-                    </button>
-                  ))}
-                </div>
+                <div className="grid grid-cols-8 gap-0.5">{list.map(emojiButton)}</div>
               </div>
             ))}
-          {tab === 'emoji' && (
+          {!hits && tab === 'emoji' && (
             <label className="mt-1 flex items-center gap-2 px-1 text-xs text-zinc-500">
               其他 emoji：
               <input
@@ -135,22 +197,8 @@ export function IconEditor({ title, initial, nameEditable = true, allowNoIcon = 
               />
             </label>
           )}
-          {tab === 'lucide' && (
-            <div className="grid grid-cols-8 gap-0.5">
-              {Object.entries(LUCIDE_ICONS).map(([n, C]) => (
-                <button
-                  type="button"
-                  key={n}
-                  title={n}
-                  onClick={() => setIcon({ kind: 'lucide', value: n })}
-                  className={cn('flex h-8 items-center justify-center rounded hover:bg-zinc-100 dark:hover:bg-zinc-800', icon?.kind === 'lucide' && icon.value === n && 'bg-indigo-100 ring-1 ring-indigo-400 dark:bg-indigo-900/50')}
-                >
-                  <C size={17} style={{ color }} />
-                </button>
-              ))}
-            </div>
-          )}
-          {tab === 'image' && (
+          {!hits && tab === 'lucide' && <div className="grid grid-cols-8 gap-0.5">{Object.keys(LUCIDE_ICONS).map(lucideButton)}</div>}
+          {!hits && tab === 'image' && (
             <div className="flex h-full flex-col items-center justify-center gap-3 text-xs text-zinc-500">
               {icon?.kind === 'image' && <img src={icon.value} alt="" className="h-16 w-16 rounded-lg object-cover" />}
               <Button type="button" onClick={() => fileRef.current?.click()}>
