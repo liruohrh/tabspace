@@ -1123,7 +1123,9 @@ export class Engine {
    * close 模式：关闭本窗口内不属于新 Space 的标签（记 wasOpen），恢复新 Space 上次开着的条目（休眠）。
    * keep 模式：只切换视图，激活新 Space 在本窗口最近使用的标签。
    */
-  async switchSpace(windowId: number, spaceId: string) {
+  async switchSpace(windowId: number, spaceId: string, opts: { activate?: boolean } = {}) {
+    // activate=false：调用方是「固定标签页」界面，切换后应留在界面里，不把用户带到别的标签
+    const activate = opts.activate ?? true;
     const s = await this.getSettings();
     const old = await this.viewSpaceId(windowId);
     if (old === spaceId || !(await this.db.spaces.get(spaceId))) return;
@@ -1135,13 +1137,13 @@ export class Engine {
 
     if (s.spaceSwitchMode !== 'close') {
       const recent = mine.sort((a, b) => b.lastActiveAt - a.lastActiveAt)[0];
-      if (recent) await this.c.tabs.update(recent.tabId, { active: true });
+      if (recent && activate) await this.c.tabs.update(recent.tabId, { active: true });
       return;
     }
 
     const leaving = inWindow.filter((e) => e.spaceId !== spaceId);
     const toRestore = (await this.db.entries.where('spaceId').equals(spaceId).toArray()).filter((e) => e.wasOpen && !isOpen(e));
-    const activateTarget = [...mine, ...toRestore].sort((a, b) => b.lastActiveAt - a.lastActiveAt)[0];
+    const activateTarget = activate ? [...mine, ...toRestore].sort((a, b) => b.lastActiveAt - a.lastActiveAt)[0] : undefined;
     const groups = await this.db.groups.toArray();
     const spaces = await this.db.spaces.toArray();
     for (const e of desiredWindowOrder(toRestore, groups, spaces, s.tempPosition)) {
@@ -1151,7 +1153,7 @@ export class Engine {
       if (!isTarget) this.discardWhenReady.add(tab.id!);
     }
     if (activateTarget && isOpen(activateTarget)) await this.c.tabs.update(activateTarget.tabId, { active: true });
-    if (!activateTarget) await this.c.tabs.create({ windowId, active: true }); // 空 Space：开一个新标签页
+    if (!activateTarget && activate) await this.c.tabs.create({ windowId, active: true }); // 空 Space：开一个新标签页
     await this.unbind(leaving, { wasOpen: true });
     await this.closeTabs(leaving.map((e) => e.tabId));
     this.requestOrderSync(windowId);

@@ -168,6 +168,20 @@ describe('Space 切换', () => {
     expect((await h.db.entries.get(nt.id))!.wasOpen).toBe(true);
   });
 
+  it('不激活（固定标签页界面）：两种模式都不把用户带到别的标签', async () => {
+    for (const mode of ['keep', 'close'] as const) {
+      const { h, work, personal } = await setup(mode);
+      const ui = h.fake.seedTab(1, 'chrome-extension://tabspace/sidepanel.html?mode=tab', { pinned: true });
+      h.fake.activate(ui.id!);
+      await h.settle();
+      await h.cmd(() => h.engine.switchSpace(1, personal, { activate: false }));
+      await h.cmd(() => h.engine.switchSpace(1, work, { activate: false }));
+      expect(h.fake.tabList.find((t) => t.active)!.id).toBe(ui.id);
+      expect(h.fake.urls(1).filter((u) => u?.startsWith('chrome://newtab'))).toHaveLength(0);
+      if (mode === 'close') expect(h.fake.urls(1).sort()).toEqual([ui.url, 'https://work1.com', 'https://work2.com'].sort());
+    }
+  });
+
   it('keep 模式：只切换视图，标签不动', async () => {
     const { h, personal } = await setup('keep');
     await h.cmd(() => h.engine.switchSpace(1, personal));

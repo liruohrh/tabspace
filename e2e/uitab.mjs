@@ -42,6 +42,11 @@ try {
   const uiTabs = () =>
     sw.evaluate((id) => chrome.tabs.query({}).then((ts) => ts.filter((t) => (t.url || t.pendingUrl || '').startsWith(`chrome-extension://${id}/sidepanel.html`)).map((t) => ({ windowId: t.windowId, index: t.index, pinned: t.pinned }))), extId);
 
+  // 预先回答首次询问，免得弹窗挡住后面的点击
+  await sw.evaluate(async () => {
+    const got = await chrome.storage.sync.get('settings');
+    await chrome.storage.sync.set({ settings: { ...(got.settings ?? {}), spaceSwitchMode: 'keep', linkOpenTarget: 'temp', duplicateAction: 'prompt' } });
+  });
   await setMode('pinnedTab');
   await sleep(800);
   let ui = await uiTabs();
@@ -65,6 +70,22 @@ try {
   await uiPage.screenshot({ path: 'e2e/uitab.png' });
   check(await uiPage.getByText('页面 two').isVisible(), '标签页模式下列表正常显示');
   check((await uiPage.title()) === 'tabspace', '界面标签的标题是 tabspace');
+
+  // 在界面标签里切换 Space，不应被带到该 Space 最近用的标签（之前会跳到设置页）
+  await uiPage.evaluate(async () => {
+    await chrome.runtime.sendMessage({ kind: 'cmd', name: 'createSpace', args: ['个人', '🎮'] });
+  });
+  const opt = await ctx.newPage();
+  await opt.goto(`chrome-extension://${extId}/options.html`);
+  await sleep(500);
+  await uiPage.bringToFront();
+  await sleep(500);
+  const activeTitle = () => sw.evaluate((w) => chrome.tabs.query({ active: true, windowId: w }).then(([t]) => t.title), ui[0].windowId);
+  await uiPage.locator('button[title^="个人"]').click();
+  await sleep(600);
+  await uiPage.locator('button[title^="默认"]').click();
+  await sleep(600);
+  check((await activeTitle()) === 'tabspace', '在固定标签页里切换 Space 后仍停留在界面标签');
 
   // 切回纯侧边栏：界面标签被收掉
   await setMode('sidepanel');

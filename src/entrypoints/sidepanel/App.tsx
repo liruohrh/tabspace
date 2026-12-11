@@ -184,7 +184,7 @@ export function App() {
       const mode = await ensureFirstAsk('spaceSwitchMode', settings, dialogs);
       if (!mode) return;
       setQuery('');
-      await guard(() => call('switchSpace', windowId, id));
+      await guard(() => call('switchSpace', windowId, id, { activate: !TAB_MODE }));
     },
     [settings, windowId, spaceId, dialogs, guard],
   );
