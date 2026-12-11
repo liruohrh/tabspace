@@ -38,7 +38,7 @@ jobs:
 
       - run: pnpm zip
 
-      # 统计本次发布的 commit 类型和新贡献者，并附上标签说明
+      # 统计本次发布的 commit 数、类型和新贡献者
       - name: 生成发布说明
         run: node tools/release-notes.mjs "$GITHUB_REF_NAME" > release-notes.md
 

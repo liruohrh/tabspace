@@ -37,7 +37,7 @@ pnpm e2e:chromium  # 同上，但用 Playwright 缓存的 Chromium（会跳过�
 
 ## 发布
 
-推送 `v` 开头的标签会触发 [.github/workflows/release.yml](.github/workflows/release.yml)：安装依赖、`pnpm zip` 构建出 `.output/tabspace-<版本>-chrome.zip`，再把压缩包作为 GitHub Release 的附件发布。发行说明由 [tools/release-notes.mjs](tools/release-notes.mjs) 生成：本次发布有多少个 commit、feat / fix 等类型各多少、有没有新贡献者，最后附上标签说明。
+推送 `v` 开头的标签会触发 [.github/workflows/release.yml](.github/workflows/release.yml)：安装依赖、`pnpm zip` 构建出 `.output/tabspace-<版本>-chrome.zip`，再把压缩包作为 GitHub Release 的附件发布。发行说明由 [tools/release-notes.mjs](tools/release-notes.mjs) 生成，只写统计：本次发布有多少个 commit、feat / fix 等类型各多少（为 0 的不写），有新贡献者时列出来。
 
 ```bash
 # 先改 package.json 的版本号并提交
@@ -48,7 +48,7 @@ git push origin v0.1.0
 node tools/release-notes.mjs v0.1.0
 ```
 
-脚本不带上一个标签时，会自动找最近的 `v*` 标签；找不到就当作首个版本。标签名必须是 `v` + `package.json` 里的版本号，否则 workflow 会直接失败，不会发布错版本的包。
+脚本不带上一个标签时，会自动找最近的 `v*` 标签；找不到就当作首个版本（不写新贡献者）。标签名必须是 `v` + `package.json` 里的版本号，否则 workflow 会直接失败，不会发布错版本的包。
 
 ## 日志与调试
 

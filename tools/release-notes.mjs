@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * 生成发布说明：统计本次发布范围内的 commit 类型、新贡献者，并附上标签说明。
+ * 生成发布说明：统计本次发布范围内的 commit 数和 feat/fix 等类型，有新贡献者时列出来。
+ * 只写统计，不附 commit 标题或标签说明；数量为 0 的类型不写，首个版本和没有新贡献者时不写贡献者。
  * 用法：node tools/release-notes.mjs <tag> [上一个 tag]
  * 不传上一个 tag 时，用 git describe 找最近的 v* 标签；找不到就当作首个版本。
  */
@@ -43,8 +44,7 @@ const commits = log
 const counts = {};
 for (const c of commits) counts[c.type] = (counts[c.type] ?? 0) + 1;
 const known = ['feat', 'fix', 'perf', 'refactor', 'docs', 'test', 'chore'];
-const summary = [`feat ${counts.feat ?? 0}`, `fix ${counts.fix ?? 0}`];
-for (const type of known.slice(2)) if (counts[type]) summary.push(`${type} ${counts[type]}`);
+const summary = known.filter((type) => counts[type]).map((type) => `${type} ${counts[type]}`);
 const unknown = commits.length - known.reduce((n, type) => n + (counts[type] ?? 0), 0);
 if (unknown) summary.push(`其他 ${unknown}`);
 
@@ -67,17 +67,6 @@ if (previous) {
   newContributors = [...seen].filter(([email]) => !before.has(email)).map(([, name]) => name);
 }
 
-let tagNotes = '';
-try {
-  tagNotes = git(['tag', '-l', '--format=%(contents)', tag]).trim();
-} catch {
-  // 轻量标签或没有说明时不附正文
-}
-
-const lines = [
-  `**本次发布**：${commits.length} 个 commit（${summary.join('、')}）`,
-  '',
-  `**新贡献者**：${previous ? newContributors.join('、') || '无' : '首个版本'}`,
-];
-if (tagNotes) lines.push('', '---', '', tagNotes);
+const lines = [`**本次发布**：${commits.length} 个 commit${summary.length ? `（${summary.join('、')}）` : ''}`];
+if (newContributors.length) lines.push('', `**新贡献者**：${newContributors.join('、')}`);
 console.log(lines.join('\n'));
