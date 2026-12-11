@@ -43,3 +43,4 @@ Chrome MV3 侧边栏插件，接管标签管理：条目是真身，Chrome 标�
 - 插件自己关闭标签时，要先解绑条目再调用 `tabs.remove`。这样随后的 `onRemoved` 找不到条目，就不会被当成「插件外关闭」处理。
 - 扩展重新加载后 `storage.session` 会被清空，看起来像浏览器刚启动。`boot()` 会检查绑定的 tabId 是否还有效，再决定按哪种情况处理。
 - WXT 会因为运行时注册的内容脚本自动加上 `host_permissions: <all_urls>`，在 `wxt.config.ts` 的 `build:manifestGenerated` 钩子里把它删掉了，不要恢复。
+- 推送标签时，GitHub 运行的是**标签所在提交**里的 workflow，之后改 workflow 不影响已有标签；要重发旧版本，得让标签指向带新 workflow 的提交再强制推送。另外 `actions/checkout` 会把触发的标签改写成轻量标签，workflow 里读不到标签说明。

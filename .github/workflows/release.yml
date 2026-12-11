@@ -42,10 +42,16 @@ jobs:
       - name: 生成发布说明
         run: node tools/release-notes.mjs "$GITHUB_REF_NAME" > release-notes.md
 
+      # 重新推送同名标签时 Release 已经存在：替换压缩包、更新说明，而不是报错
       - name: 发布 GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" .output/*-chrome.zip \
-            --title "$GITHUB_REF_NAME" \
-            --notes-file release-notes.md
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" .output/*-chrome.zip --clobber
+            gh release edit "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file release-notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" .output/*-chrome.zip \
+              --title "$GITHUB_REF_NAME" \
+              --notes-file release-notes.md
+          fi
