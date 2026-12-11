@@ -13,7 +13,8 @@
     "postinstall": "wxt prepare",
     "e2e": "wxt build && node e2e/smoke.mjs && node e2e/ui.mjs && node e2e/bridge.mjs",
     "check": "tsc --noEmit && vitest run",
-    "bridge": "node tools/bridge.mjs"
+    "bridge": "node tools/bridge.mjs",
+    "icons": "node tools/gen-icons.mjs"
   },
   "dependencies": {
     "@tanstack/react-virtual": "^3.14.33",

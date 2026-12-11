@@ -17,6 +17,7 @@ Chrome MV3 侧边栏插件，接管标签管理：条目是真身，Chrome 标�
 # 结构
 
 - 后台 service worker（`src/background/engine.ts`）是唯一写数据库的地方，所有 Chrome 事件和命令都经 `engine.run()` 串行执行。侧边栏、设置页等页面只读 Dexie（`liveQuery`），写操作通过 `call()`（`src/core/messages.ts`）发命令给后台；新命令要加进 `COMMANDS`。
+- 图标源文件是 `assets/icon.svg`，改完后运行 `pnpm icons` 生成 `public/icon/*.png`。WXT 的公共资源目录是项目根目录下的 `public/`，不是 `src/public/`。
 - 纯逻辑放在 `src/core/`，引擎逻辑用 `src/test/harness.ts` 里的 `FakeChrome` 测（事件异步派发，和真实 Chrome 一样）。
 
 # 调试
