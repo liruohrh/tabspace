@@ -1,4 +1,5 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
+import { colorOf } from '../../core/autoStyle';
 import { AlarmClock, ChevronDown, ChevronRight, FolderInput, FolderPlus, Layers, List, Moon, Pencil, Pin, Play, Plus, Power, Trash2, Volume2, X, Zap } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { forwardRef, useImperativeHandle, useMemo, useRef, useState } from 'react';
@@ -404,18 +405,4 @@ export function EntryRow({
   );
 }
 
-/** Chrome 原生分组颜色名 → 色值；用户分组可直接存色值 */
-export function colorOf(c: string) {
-  const map: Record<string, string> = {
-    grey: '#9ca3af',
-    blue: '#3b82f6',
-    red: '#ef4444',
-    yellow: '#eab308',
-    green: '#22c55e',
-    pink: '#ec4899',
-    purple: '#a855f7',
-    cyan: '#06b6d4',
-    orange: '#f97316',
-  };
-  return map[c] ?? c;
-}
+export { colorOf };

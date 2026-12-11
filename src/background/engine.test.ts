@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { searchIcons } from '../core/autoStyle';
 import { NO_TAB } from '../core/model';
 import { parseOneTabHtmlForTest, readFixture } from '../test/fixtures';
 import { FakeChrome, makeHarness } from '../test/harness';
@@ -436,6 +437,56 @@ describe('导入导出', () => {
     const read = (await h.db.spaces.toArray()).find((s) => s.name === '阅读')!;
     expect(await urlsOf((await h.groupOf(read.id, 'default')).id)).toEqual(['https://blog.example.com/post/1']);
     expect((await h.db.entries.toArray()).every((e) => e.tabId === NO_TAB)).toBe(true);
+  });
+});
+
+describe('自动图标和颜色', () => {
+  it('导入时：不同 Space 的图标、颜色不同；同一 Space 的分组图标、颜色不同，并尽量和名字相关', async () => {
+    const h = await makeHarness();
+    await h.cmd(() => h.engine.ensureSpace());
+    await h.cmd(() =>
+      h.engine.importLinks({
+        spaces: ['A', 'B', 'C', '游戏'].map((name, i) => ({
+          name,
+          links: [`https://s${i}.example.com/`],
+          groups: name === 'A' ? ['娱乐', 'chat', 'doc', 'x', 'y'].map((g, j) => ({ name: g, links: [`https://g${j}.example.com/`] })) : [],
+        })),
+      }),
+    );
+    const spaces = await h.db.spaces.toArray();
+    expect(spaces).toHaveLength(5);
+    const icons = spaces.map((s) => s.icon?.value ?? s.emoji);
+    expect(new Set(icons).size).toBe(5);
+    expect(new Set(spaces.map((s) => s.color)).size).toBe(5);
+    // 和名字相关（🎮 可能已被前面名字无关的 Space 按默认顺序用掉，这时换成别的游戏图标）
+    expect(searchIcons('游戏', 'emoji')).toContain(spaces.find((s) => s.name === '游戏')!.icon?.value);
+
+    const a = spaces.find((s) => s.name === 'A')!;
+    const groups = (await h.db.groups.where('spaceId').equals(a.id).toArray()).filter((g) => g.kind === 'normal');
+    expect(groups).toHaveLength(5);
+    expect(new Set(groups.map((g) => g.icon?.value)).size).toBe(5);
+    expect(new Set(groups.map((g) => g.color)).size).toBe(5);
+    const byName = Object.fromEntries(groups.map((g) => [g.name, g.icon?.value]));
+    expect(byName.chat).toBe('MessageCircle');
+    expect(byName.doc).toBe('FileText');
+  });
+
+  it('一键新建分组时避开已有分组的图标和颜色；明确选择“无图标”时保持无图标', async () => {
+    const h = await makeHarness();
+    const sp = await h.cmd(() => h.engine.ensureSpace());
+    const first = await h.cmd(() => h.engine.createGroup(sp.id, '甲'));
+    const temp = await h.groupOf(sp.id, 'temp');
+    const second = await h.cmd(() => h.engine.moveAllEntries(temp.id, { newGroupName: '乙' }));
+    const [g1, g2] = await Promise.all([h.db.groups.get(first), h.db.groups.get(second!)]);
+    expect(g1!.icon).toBeTruthy();
+    expect(g2!.icon).toBeTruthy();
+    expect(g2!.icon).not.toEqual(g1!.icon);
+    expect(g2!.color).not.toBe(g1!.color);
+
+    const plain = await h.cmd(() => h.engine.createGroup(sp.id, '丙', '#ef4444', null));
+    const g3 = await h.db.groups.get(plain);
+    expect(g3!.icon).toBeNull();
+    expect(g3!.color).toBe('#ef4444');
   });
 });
 

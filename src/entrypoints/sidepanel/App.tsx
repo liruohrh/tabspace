@@ -20,7 +20,8 @@ import { RemovedView } from './RemovedView';
 import { SearchResults } from './SearchResults';
 import { SpaceBar } from './SpaceBar';
 import { IconEditor, type IconEditorProps } from './IconEditor';
-import { SPACE_COLORS, SpaceIconView, iconOf } from '../../ui/spaceIcons';
+import { pickColor, pickIcon } from '../../core/autoStyle';
+import { SpaceIconView, iconOf } from '../../ui/spaceIcons';
 
 type MenuState = { x: number; y: number; items: MenuItem[] } | null;
 
@@ -290,7 +291,11 @@ export function App() {
     (s?: Space) =>
       setEditor({
         title: s ? t.editSpace : t.newSpace,
-        initial: { name: s?.name ?? '', icon: s ? iconOf(s) : { kind: 'emoji', value: '📁' }, color: s?.color ?? SPACE_COLORS[spaces.length % SPACE_COLORS.length] },
+        // 新建时预填自动挑的图标和颜色（和已有 Space 不重复），输入名字后图标会跟着名字变，直到用户自己选
+        initial: s
+          ? { name: s.name, icon: iconOf(s), color: s.color }
+          : { name: '', icon: pickIcon('emoji', '', spaces.map(iconOf)), color: pickColor(spaces.map((x) => x.color)) },
+        autoIcon: s ? undefined : (name) => pickIcon('emoji', name, spaces.map(iconOf)),
         onSave: async (d) => {
           setEditor(null);
           const icon = d.icon ?? { kind: 'emoji' as const, value: '📁' };
@@ -302,7 +307,7 @@ export function App() {
           }
         },
       }),
-    [spaces.length, guard, switchSpace],
+    [spaces, guard, switchSpace],
   );
 
   /** 新建 / 编辑分组（名称、图标、颜色）；临时区和默认分组的名字固定 */
@@ -310,7 +315,11 @@ export function App() {
     (g?: Group) =>
       setEditor({
         title: g ? (g.kind === 'normal' ? t.editGroup : t.editGroupFixed) : t.newGroup,
-        initial: { name: g ? (g.kind === 'temp' ? t.temp : g.kind === 'default' ? t.default : g.name) : '', icon: g?.icon ?? null, color: g?.color ?? '' },
+        // 新建时预填自动挑的图标和颜色（和本 Space 的其他分组不重复）
+        initial: g
+          ? { name: g.kind === 'temp' ? t.temp : g.kind === 'default' ? t.default : g.name, icon: g.icon ?? null, color: g.color }
+          : { name: '', icon: pickIcon('lucide', '', rawGroups.map((x) => x.icon)), color: pickColor(rawGroups.map((x) => x.color)) },
+        autoIcon: g ? undefined : (name) => pickIcon('lucide', name, rawGroups.map((x) => x.icon)),
         nameEditable: !g || g.kind === 'normal',
         allowNoIcon: true,
         onSave: async (d) => {
@@ -319,7 +328,7 @@ export function App() {
           else await guard(() => call('createGroup', spaceId, d.name, d.color, d.icon));
         },
       }),
-    [guard, spaceId],
+    [guard, spaceId, rawGroups],
   );
 
 

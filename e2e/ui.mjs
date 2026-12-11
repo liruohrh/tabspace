@@ -140,6 +140,9 @@ try {
   // 新建 Space（≡ 菜单 → 新建 Space → 图标编辑器），并切换：首次询问弹窗
   await panel.getByTitle('菜单').click();
   await panel.getByText('新建 Space').click();
+  // 预填的图标和已有 Space（默认 🏠）不同
+  const preset = (await panel.getByTestId('icon-preview').innerText()).trim();
+  check(preset && preset !== '🏠', `新建 Space 预填的图标（${preset}）和已有 Space 的 🏠 不同`);
   await panel.getByLabel('名称', { exact: true }).fill('个人');
   await panel.getByRole('button', { name: '图标' }).click();
   await panel.getByTitle('Gamepad2').click();

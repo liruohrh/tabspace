@@ -10,6 +10,7 @@ import {
   Users, Utensils, Video, Wallet, Wine, Wrench, Zap,
   type LucideIcon,
 } from 'lucide-react';
+import { PALETTE, spaceIconOf } from '../core/autoStyle';
 import type { Space, SpaceIcon } from '../core/model';
 import { cn } from './primitives';
 
@@ -37,12 +38,9 @@ export const EMOJI_GROUPS: [string, string[]][] = [
   ['符号', ['🔴', '🟠', '🟡', '🟢', '🔵', '🟣', '⚫', '⚪', '🟥', '🟧', '🟨', '🟩', '🟦', '🟪', '⬛', '⬜', '💎', '👑', '🏆', '🎁', '🔔', '🏷️', '♾️', '✅']],
 ];
 
-export const SPACE_COLORS = ['#6366f1', '#3b82f6', '#06b6d4', '#10b981', '#84cc16', '#f59e0b', '#f97316', '#ef4444', '#ec4899', '#a855f7', '#64748b', '#78716c'];
+export const SPACE_COLORS = PALETTE;
 
-export function iconOf(space: Pick<Space, 'icon' | 'emoji' | 'name'>): SpaceIcon {
-  if (space.icon) return space.icon;
-  return { kind: 'emoji', value: space.emoji || space.name.slice(0, 1) };
-}
+export const iconOf = spaceIconOf;
 
 /** 渲染 Space 图标（emoji / SVG / 图片） */
 export function SpaceIconView({ space, icon, size = 18, color, className }: { space?: Pick<Space, 'icon' | 'emoji' | 'name' | 'color'>; icon?: SpaceIcon; size?: number; color?: string; className?: string }) {

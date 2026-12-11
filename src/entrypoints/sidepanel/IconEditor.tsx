@@ -19,18 +19,27 @@ export interface IconEditorProps {
   nameEditable?: boolean;
   /** 是否允许不使用图标（分组可以只用颜色圆点） */
   allowNoIcon?: boolean;
+  /** 新建时：按名字自动挑图标。用户自己选过图标后就不再跟着名字变 */
+  autoIcon?: (name: string) => SpaceIcon;
   onSave(d: IconDraft): void;
   onClose(): void;
 }
 
 /** Space / 分组的编辑器：名称、图标（emoji / 图标库 / 自定义图片）、颜色 */
-export function IconEditor({ title, initial, nameEditable = true, allowNoIcon = false, onSave, onClose }: IconEditorProps) {
+export function IconEditor({ title, initial, nameEditable = true, allowNoIcon = false, autoIcon, onSave, onClose }: IconEditorProps) {
   const [name, setName] = useState(initial.name);
-  const [icon, setIcon] = useState<SpaceIcon | null>(initial.icon);
+  const [icon, setIconState] = useState<SpaceIcon | null>(initial.icon);
+  const [iconPicked, setIconPicked] = useState(false);
   const [color, setColor] = useState(colorOf(initial.color || SPACE_COLORS[0]));
   const [tab, setTab] = useState<'emoji' | 'lucide' | 'image'>(icon?.kind ?? 'emoji');
   const [err, setErr] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+
+  /** 用户自己选图标 */
+  const setIcon = (i: SpaceIcon | null) => {
+    setIconState(i);
+    setIconPicked(true);
+  };
 
   const submit = () => {
     if (nameEditable && !name.trim()) return setErr('请填写名称');
@@ -47,7 +56,7 @@ export function IconEditor({ title, initial, nameEditable = true, allowNoIcon = 
         }}
       >
         <div className="flex items-center gap-2">
-          <span className="flex h-9 w-9 items-center justify-center rounded-lg" style={{ background: color + '22' }}>
+          <span data-testid="icon-preview" className="flex h-9 w-9 items-center justify-center rounded-lg" style={{ background: color + '22' }}>
             {icon ? <SpaceIconView icon={icon} color={color} size={20} /> : <span className="h-3 w-3 rounded-full" style={{ background: color }} />}
           </span>
           <input
@@ -60,6 +69,7 @@ export function IconEditor({ title, initial, nameEditable = true, allowNoIcon = 
             onChange={(e) => {
               setName(e.target.value);
               setErr('');
+              if (autoIcon && !iconPicked) setIconState(autoIcon(e.target.value));
             }}
             className="min-w-0 flex-1 rounded-md border border-zinc-300 bg-transparent px-2 py-1.5 text-[13px] outline-none focus:border-indigo-500 disabled:opacity-60 dark:border-zinc-600"
           />

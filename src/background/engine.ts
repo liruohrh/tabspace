@@ -1,3 +1,4 @@
+import { pickColor, pickIcon, spaceIconOf } from '../core/autoStyle';
 import type { TabspaceDB } from '../core/db';
 import { getMeta, setMeta } from '../core/db';
 import type { LinkImportData, LinkImportLink } from '../core/linkImport';
@@ -34,7 +35,6 @@ const label = (e: Pick<Entry, 'title' | 'url'>) => e.title || e.url;
 const RESTORE_HINT_MS = 10 * 60_000; // 插件外关闭后 10 分钟内重新打开（如 Ctrl+Shift+T）可对应回原条目
 const BOOT_GRACE_MS = 2 * 60_000; // 浏览器启动后 2 分钟内恢复的标签都尝试对应
 const WINDOW_REMOVED_MATCH_MS = 7 * 86400_000;
-const SPACE_COLORS = ['#6366f1', '#10b981', '#f59e0b', '#ef4444', '#06b6d4', '#a855f7', '#ec4899', '#84cc16'];
 
 export type BootKind = 'install' | 'startup' | 'wake';
 
@@ -128,6 +128,14 @@ export class Engine {
     return { id: this.uuid(), spaceId, kind, name, color, order, keepAlive: false, collapsed: false };
   }
 
+  /** 给同一个 Space 里的新分组挑图标和颜色：避开已有分组用过的 */
+  private autoGroupStyle(groupsInSpace: Pick<Group, 'icon' | 'color'>[], name: string) {
+    return {
+      icon: pickIcon('lucide', name, groupsInSpace.map((g) => g.icon)),
+      color: pickColor(groupsInSpace.map((g) => g.color)),
+    };
+  }
+
   private async lastEntryOrder(groupId: string) {
     const list = await this.db.entries.where('groupId').equals(groupId).toArray();
     return list.sort(byOrder).at(-1)?.order ?? null;
@@ -158,13 +166,16 @@ export class Engine {
     return this.createSpaceInternal('默认', '🏠');
   }
 
-  private async createSpaceInternal(name: string, emoji: string, color?: string): Promise<Space> {
+  /** 新建 Space；不给图标 / 颜色时自动挑，和其他 Space 不重复 */
+  private async createSpaceInternal(name: string, emoji?: string, color?: string): Promise<Space> {
     const all = (await this.db.spaces.toArray()).sort(byOrder);
+    const auto = emoji ? null : pickIcon('emoji', name, all.map(spaceIconOf));
     const space: Space = {
       id: this.uuid(),
       name,
-      emoji,
-      color: color ?? SPACE_COLORS[all.length % SPACE_COLORS.length],
+      emoji: emoji ?? auto!.value,
+      ...(auto ? { icon: auto } : {}),
+      color: color || pickColor(all.map((s) => s.color)),
       order: keyAfter(all.at(-1)?.order),
       keepAlive: false,
       createdAt: this.now(),
@@ -660,7 +671,10 @@ export class Engine {
         if (!g) {
           const ng = await this.c.tabGroups.get(t.groupId).catch(() => undefined);
           gOrder = keyAfter(gOrder);
-          g = this.makeGroup(space.id, 'normal', ng?.title || '未命名分组', gOrder, ng?.color ?? '');
+          const title = ng?.title || '未命名分组';
+          // 图标自动挑（同一 Space 里不重复）；颜色沿用 Chrome 分组自己的颜色
+          const style = this.autoGroupStyle(await this.db.groups.where('spaceId').equals(space.id).toArray(), title);
+          g = { ...this.makeGroup(space.id, 'normal', title, gOrder, ng?.color || style.color), icon: style.icon };
           await this.db.groups.add(g);
           nativeGroups.set(t.groupId, g);
         }
@@ -1006,9 +1020,18 @@ export class Engine {
     else await this.db.entries.update(e.id, { url: e.initialUrl });
   }
 
-  async createGroup(spaceId: string, name: string, color = '', icon: Group['icon'] = null) {
-    const groups = (await this.db.groups.where('spaceId').equals(spaceId).toArray()).filter((g) => g.kind === 'normal').sort(byOrder);
-    const g = { ...this.makeGroup(spaceId, 'normal', name, keyAfter(groups.at(-1)?.order), color), icon };
+  /**
+   * 新建分组。颜色为空、图标为 undefined 时自动挑，和同一个 Space 里的其他分组不重复；
+   * 图标传 null 表示明确不要图标。
+   */
+  async createGroup(spaceId: string, name: string, color?: string | null, icon?: Group['icon']) {
+    const all = await this.db.groups.where('spaceId').equals(spaceId).toArray();
+    const groups = all.filter((g) => g.kind === 'normal').sort(byOrder);
+    const style = this.autoGroupStyle(all, name);
+    const g = {
+      ...this.makeGroup(spaceId, 'normal', name, keyAfter(groups.at(-1)?.order), color || style.color),
+      icon: icon === undefined ? style.icon : icon,
+    };
     await this.db.groups.add(g);
     return g.id;
   }
@@ -1379,7 +1402,7 @@ export class Engine {
     const ensureSpace = async (name: string) => {
       const hit = spacesByName.get(name);
       if (hit) return hit;
-      const created = await this.createSpaceInternal(name, '🗂️');
+      const created = await this.createSpaceInternal(name);
       spacesByName.set(name, created);
       spaces++;
       return created;
