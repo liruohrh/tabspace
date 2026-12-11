@@ -26,11 +26,14 @@ Chrome 137 起，正式版不再支持通过命令行加载扩展，所以需要
 
 ```bash
 pnpm check   # 类型检查 + Vitest（纯逻辑 + 用内存版 Chrome 跑后台引擎集成测试）
-pnpm e2e     # 构建后在 Playwright 自带的 Chromium 中加载扩展，跑端到端、界面与调试桥检查
+pnpm e2e     # 构建后在本机正式版 Google Chrome 中加载扩展，跑端到端、界面、调试桥、固定标签页检查
+pnpm e2e:chromium  # 同上，但用 Playwright 缓存的 Chromium（会跳过休眠检查）
 ```
 
+正式版 Chrome 137+ 不再支持 `--load-extension`，e2e 用 Puppeteer 的 `installExtension`（CDP `Extensions.loadUnpacked`）装插件，再让 Playwright 通过 CDP 连上去，见 `e2e/launch.mjs`。
+
 - 引擎测试（`src/background/engine.test.ts`）通过 `src/test/harness.ts` 里的 `FakeChrome` 模拟浏览器：事件异步派发，与真实 Chrome 一致。覆盖关闭/移除、留下、链接新开、Space 切换、多窗口、重启对应、自动回收与保活、重复检测、顺序同步、导入导出。
-- **已知限制**：Playwright 自带的 Chromium 构建（1169 / 1234）只要调用 `chrome.tabs.discard` 就会崩溃。这与本扩展无关：用一个只调用这一个 API 的最小扩展，在不经过 Playwright、有头/无头模式下都能复现。所以 e2e 默认跳过休眠检查，换用支持该 API 的浏览器时用 `E2E_DISCARD=1 pnpm e2e` 启用。正式版 Chrome 的「省内存模式」使用的是同一套标签休眠机制。
+- Playwright 自带的 Chromium 构建（1169 / 1234）只要调用 `chrome.tabs.discard` 就会崩溃（与本扩展无关，最小扩展、不经过 Playwright 也能复现），所以 `pnpm e2e:chromium` 会跳过休眠检查；正式版 Chrome 下休眠检查正常运行。
 
 ## 日志与调试
 

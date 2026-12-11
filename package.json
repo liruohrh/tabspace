@@ -14,7 +14,8 @@
     "e2e": "wxt build && node e2e/smoke.mjs && node e2e/ui.mjs && node e2e/bridge.mjs && node e2e/uitab.mjs",
     "check": "tsc --noEmit && vitest run",
     "bridge": "node tools/bridge.mjs",
-    "icons": "node tools/gen-icons.mjs"
+    "icons": "node tools/gen-icons.mjs",
+    "e2e:chromium": "E2E_BROWSER=chromium pnpm e2e"
   },
   "dependencies": {
     "@tanstack/react-virtual": "^3.14.33",
@@ -38,6 +39,7 @@
     "@wxt-dev/module-react": "^1.2.2",
     "fake-indexeddb": "^6.2.9",
     "playwright": "^1.65.2",
+    "puppeteer-core": "^26.1.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",

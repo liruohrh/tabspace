@@ -1,16 +1,11 @@
 // 端到端冒烟测试：在真实 Chromium 中加载扩展，验证关闭≠移除、留下、Space 切换、截图。
-// 用法：pnpm build && node e2e/smoke.mjs [chromium可执行文件]
+// 用法：pnpm build && node e2e/smoke.mjs（E2E_BROWSER=chromium 改用 Playwright 的 Chromium）
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
-import { chromium } from 'playwright';
+import { browserKind, canDiscard, launch } from './launch.mjs';
 
-const ext = path.resolve('.output/chrome-mv3');
-const exe =
-  process.argv[2] ||
-  process.env.CHROMIUM ||
-  [1255, 1234, 1169].map((r) => path.join(os.homedir(), `.cache/ms-playwright/chromium-${r}/chrome-linux64/chrome`)).find((p) => fs.existsSync(p));
 
 const server = http.createServer((req, res) => {
   const name = req.url.replace(/\W/g, '') || 'root';
@@ -20,13 +15,9 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
 
-const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tabspace-e2e-'));
-const ctx = await chromium.launchPersistentContext(userDir, {
-  executablePath: exe,
-  headless: true,
-  args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
-  viewport: { width: 1200, height: 800 },
-});
+const app = await launch({ viewport: { width: 1200, height: 800 } });
+const { ctx } = app;
+console.log(`浏览器：${browserKind === 'chrome' ? '正式版 Google Chrome' : 'Playwright Chromium'}`);
 
 let failures = 0;
 const check = (cond, msg) => {
@@ -36,8 +27,7 @@ const check = (cond, msg) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 try {
-  let sw = ctx.serviceWorkers()[0] ?? (await ctx.waitForEvent('serviceworker'));
-  const extId = new URL(sw.url()).host;
+  const { sw, extId } = app;
   const swErrors = [];
   const watchSw = (w) => w.on('console', (m) => m.type() === 'error' && swErrors.push(m.text()));
   watchSw(sw);
@@ -115,15 +105,14 @@ try {
   await sleep(1200);
   check((await liveUrls()).some((u) => u.endsWith('/a')), '切回后自动恢复');
 
-  // 6. 休眠：Playwright 自带的 Chromium 构建调用 tabs.discard 会崩溃（与扩展无关，裸 API 也崩），
-  //    所以默认跳过；用支持 discard 的浏览器时设置 E2E_DISCARD=1 启用。
-  if (process.env.E2E_DISCARD === '1') {
+  // 6. 休眠：正式版 Chrome 下测试；Playwright 自带的 Chromium 构建调用 tabs.discard 会崩溃，跳过
+  if (canDiscard) {
   const bEntry = await findEntry('/b');
   await cmd('openEntry', bEntry.id, winId, { active: false });
   await sleep(1500);
   const bTab = await ctl.evaluate(() => chrome.tabs.query({}).then((ts) => ts.find((t) => t.url?.endsWith('/b'))));
   check(bTab?.discarded === true, '以休眠方式打开：页面加载后被休眠');
-  } else console.log('- 跳过休眠检查（E2E_DISCARD=1 启用）');
+  } else console.log('- 跳过休眠检查（当前浏览器不支持；用正式版 Chrome 或设置 E2E_DISCARD=1）');
 
   // 7. 截图侧边栏（以普通标签形式渲染，宽 360）
   const panel = await ctx.newPage();
@@ -139,9 +128,8 @@ try {
   failures++;
   console.error(e);
 } finally {
-  await ctx.close();
+  await app.close();
   server.close();
-  fs.rmSync(userDir, { recursive: true, force: true });
 }
 console.log(failures ? `\n${failures} 项失败` : '\n全部通过');
 process.exit(failures ? 1 : 0);

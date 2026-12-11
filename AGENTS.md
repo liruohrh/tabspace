@@ -32,8 +32,9 @@ Chrome MV3 侧边栏插件，接管标签管理：条目是真身，Chrome 标�
 
 # 踩过的坑
 
-- Chrome 137+ 的正式版不支持 `--load-extension`：`pnpm dev` 不会自动启动浏览器（`webExt.disabled`），需要在 `chrome://extensions` 手动加载 `.output/chrome-mv3-dev`。e2e 用的是 Playwright 缓存的 Chromium（`~/.cache/ms-playwright/chromium-*`）。
-- Playwright 自带的 Chromium 一调用 `chrome.tabs.discard` 就崩溃（不经过 Playwright 也一样），所以 e2e 默认跳过休眠检查（`E2E_DISCARD=1` 才开启）。在正式版 Chrome 里休眠是正常的。
+- Chrome 137+ 的正式版不支持 `--load-extension`：`pnpm dev` 不会自动启动浏览器（`webExt.disabled`），需要在 `chrome://extensions` 手动加载 `.output/chrome-mv3-dev`。
+- e2e 默认跑在本机正式版 Chrome 上（`e2e/launch.mjs`）：Puppeteer `installExtension` 装插件，Playwright `connectOverCDP` 操作。无界面 Chrome 默认声明没有可悬停的指针，Tailwind 的 `hover:`/`group-hover:`（`@media (hover: hover)`）不生效，启动器用 `--blink-settings` 把指针声明为鼠标。
+- Playwright 缓存的 Chromium（`E2E_BROWSER=chromium`）一调用 `chrome.tabs.discard` 就崩溃，休眠检查会跳过。
 - SW 闲置约 30 秒就会重启：后台启动时不要做“清理”类的副作用（例如关掉界面标签），只在设置真正变化时做。
 - 不要对 about:、chrome:// 页面调用 `tabs.discard`，用 `canDiscard()` 过滤。
 - 新版 Chrome 的 `scrollIntoView()` 返回 Promise。`useEffect(() => el.scrollIntoView())` 会把这个 Promise 当成清理函数返回，导致 React 崩溃、页面白屏。effect 一律用块语句写。

@@ -4,13 +4,9 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
-import { chromium } from 'playwright';
+import { browserKind, canDiscard, launch } from './launch.mjs';
 import WebSocket from 'ws';
 
-const ext = path.resolve('.output/chrome-mv3');
-const exe =
-  process.env.CHROMIUM ||
-  [1255, 1234, 1169].map((r) => path.join(os.homedir(), `.cache/ms-playwright/chromium-${r}/chrome-linux64/chrome`)).find((p) => fs.existsSync(p));
 const PORT = 17000 + Math.floor(Math.random() * 900);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -26,12 +22,9 @@ const base = `http://127.0.0.1:${pages.address().port}`;
 const server = spawn(process.execPath, ['tools/bridge.mjs', 'serve'], { env: { ...process.env, TABSPACE_BRIDGE_PORT: String(PORT) }, stdio: ['ignore', 'pipe', 'inherit'] });
 await new Promise((r) => server.stdout.once('data', r));
 
-const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tabspace-bridge-'));
-const ctx = await chromium.launchPersistentContext(userDir, {
-  executablePath: exe,
-  headless: true,
-  args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
-});
+const app = await launch();
+const { ctx } = app;
+console.log(`浏览器：${browserKind === 'chrome' ? '正式版 Google Chrome' : 'Playwright Chromium'}`);
 
 const rpc = async (method, params, token) => {
   const res = await fetch(`http://127.0.0.1:${PORT}/rpc`, {
@@ -43,8 +36,7 @@ const rpc = async (method, params, token) => {
 };
 
 try {
-  const sw = ctx.serviceWorkers()[0] ?? (await ctx.waitForEvent('serviceworker'));
-  const extId = new URL(sw.url()).host;
+  const { sw, extId } = app;
   await sleep(600);
   for (const n of ['one', 'two']) await (await ctx.newPage()).goto(`${base}/${n}`);
 
@@ -108,10 +100,9 @@ try {
   failures++;
   console.error(e);
 } finally {
-  await ctx.close();
+  await app.close();
   server.kill();
   pages.close();
-  fs.rmSync(userDir, { recursive: true, force: true });
 }
 console.log(failures ? `\n${failures} 项失败` : '\n全部通过');
 process.exit(failures ? 1 : 0);

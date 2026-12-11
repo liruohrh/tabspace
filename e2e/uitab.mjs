@@ -3,12 +3,8 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
-import { chromium } from 'playwright';
+import { browserKind, canDiscard, launch } from './launch.mjs';
 
-const ext = path.resolve('.output/chrome-mv3');
-const exe =
-  process.env.CHROMIUM ||
-  [1255, 1234, 1169].map((r) => path.join(os.homedir(), `.cache/ms-playwright/chromium-${r}/chrome-linux64/chrome`)).find((p) => fs.existsSync(p));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (c, m) => (console.log(`${c ? '✓' : '✗'} ${m}`), c || failures++);
@@ -19,17 +15,12 @@ const pages = http.createServer((req, res) => {
 });
 await new Promise((r) => pages.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${pages.address().port}`;
-const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tabspace-uitab-'));
-const ctx = await chromium.launchPersistentContext(userDir, {
-  executablePath: exe,
-  headless: true,
-  args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
-  viewport: { width: 1200, height: 760 },
-});
+const app = await launch({ viewport: { width: 1200, height: 760 } });
+const { ctx } = app;
+console.log(`浏览器：${browserKind === 'chrome' ? '正式版 Google Chrome' : 'Playwright Chromium'}`);
 
 try {
-  const sw = ctx.serviceWorkers()[0] ?? (await ctx.waitForEvent('serviceworker'));
-  const extId = new URL(sw.url()).host;
+  const { sw, extId } = app;
   await sleep(600);
   for (const n of ['one', 'two', 'three']) await (await ctx.newPage()).goto(`${base}/${n}`);
   await sleep(300);
@@ -95,9 +86,8 @@ try {
   failures++;
   console.error(e);
 } finally {
-  await ctx.close();
+  await app.close();
   pages.close();
-  fs.rmSync(userDir, { recursive: true, force: true });
 }
 console.log(failures ? `\n${failures} 项失败` : '\n全部通过');
 process.exit(failures ? 1 : 0);
