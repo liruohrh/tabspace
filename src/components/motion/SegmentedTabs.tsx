@@ -29,7 +29,8 @@ export function SegmentedTabs<T extends string>({
 }) {
   const id = useId();
   return (
-    <TabsPrimitive.Root value={value} onValueChange={(v) => onChange(v as T)} className={className}>
+    // manual：只在点击 / 回车时切换。automatic 下焦点一移到标签上就切换，从搜索框按 Tab 会把图标搜索清掉
+    <TabsPrimitive.Root value={value} onValueChange={(v) => onChange(v as T)} activationMode="manual" className={className}>
       <LayoutGroup id={id}>
         <TabsPrimitive.List className={cn('inline-flex items-center rounded-lg bg-muted p-[3px] text-muted-foreground', size === 'sm' ? 'h-8' : 'h-9')}>
           {items.map((it) => (
