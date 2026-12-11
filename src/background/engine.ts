@@ -990,6 +990,14 @@ export class Engine {
     await (table as typeof this.db.groups).bulkUpdate(ids.map((id) => ({ key: id, changes: { keepAlive: value } })));
   }
 
+  /** 单独设置条目 / 分组的自动休眠时间（分钟）；null = 跟随上一级 */
+  async setDiscardMinutes(kind: 'entry' | 'group', ids: string[], minutes: number | null) {
+    const m = minutes === null ? null : Math.max(1, Math.round(minutes));
+    const table = kind === 'entry' ? this.db.entries : this.db.groups;
+    await (table as typeof this.db.groups).bulkUpdate(ids.map((id) => ({ key: id, changes: { discardMinutes: m } })));
+    await this.log('info', 'reclaim', `设置${kind === 'entry' ? '条目' : '分组'}的休眠时间：${m === null ? '跟随上一级' : m + ' 分钟'}（${ids.length} 个）`);
+  }
+
   async resetToInitial(entryId: string) {
     const e = await this.db.entries.get(entryId);
     if (!e || !e.initialUrl) return;

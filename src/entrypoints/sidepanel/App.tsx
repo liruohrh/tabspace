@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { BookOpen, Bug, ChevronsDownUp, ChevronsUpDown, FolderInput, PanelRight, Pencil as PencilIcon, Copy, Eye, EyeOff, FolderPlus, History, Link2, Menu as MenuIcon, Moon, Pencil, Pin, Plus, Power, RotateCcw, Search, Settings as Gear, Trash2, X, Zap } from 'lucide-react';
+import { AlarmClock, BookOpen, Bug, ChevronsDownUp, ChevronsUpDown, FolderInput, PanelRight, Pencil as PencilIcon, Copy, Eye, EyeOff, FolderPlus, History, Link2, Menu as MenuIcon, Moon, Pencil, Pin, Plus, Power, RotateCcw, Search, Settings as Gear, Trash2, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { db } from '../../core/db';
 import { call } from '../../core/messages';
@@ -304,6 +304,35 @@ export function App() {
     [groupsMenu, spacesMenu, spaces.length],
   );
 
+  /** 「休眠时间 ▸」子菜单：跟随上一级 / 常用时长 / 自定义 */
+  const discardMenu = useCallback(
+    (kind: 'entry' | 'group', ids: string[], current: number | null | undefined, inherited: number | null): MenuItem => {
+      const fmt = (m: number | null) => (m === null ? t.discardNever : t.discardMinutes(m));
+      const set = (m: number | null) => () => void guard(() => call('setDiscardMinutes', kind, ids, m));
+      const presets = [5, 15, 30, 60, 120];
+      return {
+        label: t.discardTime,
+        icon: <AlarmClock size={13} />,
+        submenu: [
+          { label: t.discardFollow(fmt(inherited)), checked: current == null, onSelect: set(null) },
+          { separator: true, label: '' },
+          ...presets.map((m) => ({ label: t.discardMinutes(m), checked: current === m, onSelect: set(m) })),
+          {
+            label: current != null && !presets.includes(current) ? `${t.discardCustom}（${t.discardMinutes(current)}）` : t.discardCustom,
+            checked: current != null && !presets.includes(current),
+            onSelect: async () => {
+              const r = await dialogs.form(t.discardTime, [{ key: 'm', label: t.discardCustomLabel, initial: String(current ?? inherited ?? 30), maxLength: 5 }]);
+              const m = Number(r?.m);
+              if (r && Number.isFinite(m) && m >= 1) await guard(() => call('setDiscardMinutes', kind, ids, Math.round(m)));
+            },
+          },
+        ],
+      };
+    },
+    [guard, dialogs],
+  );
+  const globalDiscard = settings?.autoDiscard.enabled ? settings.autoDiscard.minutes : null;
+
   const entryMenu = useCallback(
     (ev: React.MouseEvent, e: Entry) => {
       const ids = selected.has(e.id) ? [...selected] : [e.id];
@@ -317,6 +346,7 @@ export function App() {
         ...moveItems(ids),
         { separator: true, label: '' },
         { label: t.keepAlive, icon: <Zap size={13} />, checked: e.keepAlive, onSelect: () => void guard(() => call('setKeepAlive', 'entry', ids, !e.keepAlive)) },
+        discardMenu('entry', ids, e.discardMinutes, group?.discardMinutes ?? globalDiscard),
         ...(host && settings
           ? [
               {
@@ -342,7 +372,7 @@ export function App() {
       ];
       setMenu({ x: ev.clientX, y: ev.clientY, items: items.filter((x, i, a) => !(x.separator && (i === 0 || a[i - 1].separator))) });
     },
-    [selected, rawGroups, settings, moveItems, openEntry, onEntryAction, guard, activeTabId],
+    [selected, rawGroups, settings, moveItems, openEntry, onEntryAction, guard, activeTabId, discardMenu, globalDiscard],
   );
 
   /** 分组 / 临时区上的所有操作（标题上的图标按钮和右键菜单共用） */
@@ -403,6 +433,7 @@ export function App() {
               { label: t.closeGroup, icon: <Power size={13} />, onSelect: run('close') },
             ]),
         { label: t.keepAlive, icon: <Zap size={13} />, checked: g.keepAlive, onSelect: run('keepAlive') },
+        discardMenu('group', [g.id], g.discardMinutes, globalDiscard),
         ...(g.kind === 'normal' ? [{ label: t.rename, icon: <PencilIcon size={13} />, onSelect: run('rename') }] : []),
         { separator: true, label: '' },
         ...(temp ? [{ label: t.clearTemp, icon: <Trash2 size={13} />, danger: true, onSelect: run('clearTemp') }] : []),
@@ -411,7 +442,7 @@ export function App() {
       while (items.at(-1)?.separator) items.pop();
       setMenu({ x: ev.clientX, y: ev.clientY, items });
     },
-    [groupAction],
+    [groupAction, discardMenu, globalDiscard],
   );
 
   const spaceMenu = useCallback(

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { computeMoves } from './order';
-import { isKeepAlive, matchKeepAliveRule, planReclaim, sleepCountdowns, urlKey } from './policy';
+import { effectiveDiscardMinutes, explainReclaim, isKeepAlive, matchKeepAliveRule, planReclaim, sleepCountdowns, urlKey } from './policy';
 import { matchTabs } from './reconcile';
 import { searchEntries } from './search';
 import { DEFAULT_SETTINGS, normalizeSettings } from './settings';
@@ -173,5 +173,30 @@ describe('sleepCountdowns', () => {
     expect(sleepCountdowns([{ ...item('a', idle), entry: entry({ id: 'a', tabId: 1, url: 'about:blank', lastActiveAt: now - idle }) }], s, now, now + 5_000).size).toBe(0);
     expect(sleepCountdowns([item('a', idle)], { ...s, autoDiscard: { enabled: false, minutes: 10 } }, now, now + 5_000).size).toBe(0);
     expect(sleepCountdowns([item('a', idle)], s, now, now + 5_000).get('a')).toBe(5_000);
+  });
+});
+
+describe('单独的休眠时间', () => {
+  const on = normalizeSettings({ autoDiscard: { enabled: true, minutes: 30 } });
+  const off = normalizeSettings({ autoDiscard: { enabled: false, minutes: 30 }, autoClose: { enabled: false, hours: 12 } });
+  it('条目 → 分组 → 全局', () => {
+    expect(effectiveDiscardMinutes({}, undefined, on)).toBe(30);
+    expect(effectiveDiscardMinutes({}, { discardMinutes: 10 }, on)).toBe(10);
+    expect(effectiveDiscardMinutes({ discardMinutes: 5 }, { discardMinutes: 10 }, on)).toBe(5);
+    expect(effectiveDiscardMinutes({ discardMinutes: null }, { discardMinutes: 10 }, on)).toBe(10);
+  });
+  it('全局关闭时，单独设置的仍然生效', () => {
+    expect(effectiveDiscardMinutes({}, undefined, off)).toBeNull();
+    expect(effectiveDiscardMinutes({}, { discardMinutes: 10 }, off)).toBe(10);
+  });
+  it('回收判断使用生效的时间；保活优先', () => {
+    const now = 1_000_000_000;
+    const tab = { active: false, audible: false, discarded: false, pinned: false };
+    const e = entry({ id: 'a', tabId: 1, url: 'https://x.com', lastActiveAt: now - 6 * 60_000, discardMinutes: 5 });
+    expect(explainReclaim([{ entry: e, group: undefined, space: undefined, tab }], on, now)[0].action).toBe('discard');
+    expect(explainReclaim([{ entry: { ...e, discardMinutes: null }, group: undefined, space: undefined, tab }], on, now)[0].reason).toBe('waiting');
+    expect(explainReclaim([{ entry: { ...e, keepAlive: true }, group: undefined, space: undefined, tab }], on, now)[0].reason).toBe('keepAlive');
+    expect(explainReclaim([{ entry: { ...e, discardMinutes: null }, group: undefined, space: undefined, tab }], off, now)[0].reason).toBe('disabled');
+    expect(explainReclaim([{ entry: e, group: undefined, space: undefined, tab }], off, now)[0].action).toBe('discard');
   });
 });

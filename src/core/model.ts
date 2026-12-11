@@ -26,6 +26,8 @@ export interface Group {
   color: string;
   order: string;
   keepAlive: boolean;
+  /** 单独的自动休眠时间（分钟）；未设置 = 跟随上一级（条目 → 分组 → 全局） */
+  discardMinutes?: number | null;
   collapsed: boolean;
 }
 
@@ -40,6 +42,8 @@ export interface Entry {
   favIconUrl: string;
   order: string;
   keepAlive: boolean;
+  /** 单独的自动休眠时间（分钟）；未设置 = 跟随上一级（条目 → 分组 → 全局） */
+  discardMinutes?: number | null;
   /** 从哪个条目点链接打开的 */
   openerEntryId: Id | null;
   /** Space 切换（关闭模式）时记录：切走前是否开着，切回时据此恢复 */

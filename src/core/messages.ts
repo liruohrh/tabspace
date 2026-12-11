@@ -36,6 +36,7 @@ export const COMMANDS = [
   'newTab',
   'moveAllEntries',
   'setGroupsCollapsed',
+  'setDiscardMinutes',
 ] as const;
 
 export type CommandName = (typeof COMMANDS)[number];

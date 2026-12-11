@@ -1,5 +1,5 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { ChevronDown, ChevronRight, FolderInput, FolderPlus, Layers, List, Moon, Pencil, Pin, Play, Plus, Power, Trash2, Volume2, X, Zap } from 'lucide-react';
+import { AlarmClock, ChevronDown, ChevronRight, FolderInput, FolderPlus, Layers, List, Moon, Pencil, Pin, Play, Plus, Power, Trash2, Volume2, X, Zap } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { forwardRef, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import type { Entry, Group } from '../../core/model';
@@ -226,6 +226,11 @@ function GroupRow({ row, p, common, cls }: { row: Extract<Row, { kind: 'group' }
         {g.color && <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: colorOf(g.color) }} />}
         <span className={cn('truncate', g.kind === 'temp' && 'italic')}>{name}</span>
         {g.keepAlive && <Zap size={12} className="shrink-0 text-amber-500" />}
+        {g.discardMinutes != null && (
+          <span title={t.discardOwn(t.discardMinutes(g.discardMinutes))} className="inline-flex shrink-0">
+            <AlarmClock size={12} className="text-sky-500" />
+          </span>
+        )}
         <span className="flex shrink-0 items-center gap-1.5 text-zinc-400 group-hover/g:hidden">
           <Count icon={<List size={11} />} n={row.count} tip={t.countTotal(row.count)} />
           {row.openCount > 0 && (
@@ -343,6 +348,11 @@ function EntryRow({
         {soon !== undefined && <SleepCountdown ms={soon} />}
         {e.audible && <Volume2 size={12} className="text-zinc-400" />}
         {e.keepAlive && <Zap size={12} className="text-amber-500" />}
+        {e.discardMinutes != null && (
+          <span title={t.discardOwn(t.discardMinutes(e.discardMinutes))} className="inline-flex">
+            <AlarmClock size={11} className="text-sky-500" />
+          </span>
+        )}
         {e.discarded && <Moon size={11} className="text-zinc-400" aria-label={t.sleeping} />}
         {otherWindow && <span className="rounded bg-zinc-200 px-1 text-[10px] text-zinc-500 dark:bg-zinc-700">{t.inOtherWindow}</span>}
       </span>

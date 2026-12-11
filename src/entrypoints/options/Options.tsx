@@ -222,7 +222,7 @@ export function Options() {
         </Section>
 
         <Section title="自动回收">
-          <Row label="自动休眠闲置标签" hint="释放内存，标签和条目都保留，点到时重新加载">
+          <Row label="自动休眠闲置标签" hint="释放内存，标签和条目都保留，点到时重新加载。单个分组或标签可以在侧边栏右键 →「休眠时间」单独设置，单独设置的即使这里关闭也照样生效。">
             <span className="flex items-center gap-3">
               <NumberInput value={s.autoDiscard.minutes} suffix="分钟" onChange={(m) => set({ autoDiscard: { ...s.autoDiscard, minutes: m } })} />
               <Toggle checked={s.autoDiscard.enabled} onChange={(v) => set({ autoDiscard: { ...s.autoDiscard, enabled: v } })} />

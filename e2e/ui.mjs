@@ -63,6 +63,16 @@ try {
   await sleep(200);
   check(await panel.getByText('保活此域名').isVisible(), '右键菜单出现“保活此域名”');
   await panel.screenshot({ path: 'e2e/ui-menu.png' });
+  // 单独设置休眠时间
+  await panel.locator('[data-menu]').getByText('休眠时间').hover();
+  await sleep(200);
+  await panel.locator('[data-menu]').getByText('15 分钟').click();
+  await sleep(400);
+  const dm = await panel.evaluate(() => chrome.runtime.sendMessage({ kind: 'cmd', name: 'exportData', args: [] }).then((r) => r.value.entries.find((e) => e.title === '页面 beta').discardMinutes));
+  check(dm === 15, '右键「休眠时间 → 15 分钟」保存到条目');
+  await panel.mouse.move(5, 630);
+  await sleep(200);
+  check(await panel.locator('span[title="单独设置的休眠时间：15 分钟"]').isVisible(), '条目上显示单独休眠时间的图标');
   await panel.keyboard.press('Escape');
 
   // 分组 / 临时区的右键菜单里没有「新建分组」

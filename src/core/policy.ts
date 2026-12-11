@@ -92,6 +92,20 @@ export function keepTargetGroup(
   return defaultGroup.id;
 }
 
+/**
+ * 生效的自动休眠时间（分钟）：条目 → 分组 → 全局。
+ * 条目或分组单独设置了时间时，即使全局关闭了自动休眠也照样生效；都没有设置且全局关闭时返回 null。
+ */
+export function effectiveDiscardMinutes(
+  entry: Pick<Entry, 'discardMinutes'>,
+  group: Pick<Group, 'discardMinutes'> | undefined,
+  s: Pick<Settings, 'autoDiscard'>,
+): number | null {
+  const own = entry.discardMinutes ?? group?.discardMinutes;
+  if (own != null && own > 0) return own;
+  return s.autoDiscard.enabled && s.autoDiscard.minutes > 0 ? s.autoDiscard.minutes : null;
+}
+
 export interface ReclaimInput {
   entry: Entry;
   group: Group | undefined;
@@ -138,9 +152,10 @@ export function explainReclaim(items: ReclaimInput[], s: Settings, now: number):
     const last = Math.max(entry.lastActiveAt || 0, tab.lastAccessed || 0);
     const idleMs = Math.max(0, now - last);
     const closeOn = s.autoClose.enabled && s.autoClose.hours > 0;
-    const discardOn = s.autoDiscard.enabled && s.autoDiscard.minutes > 0 && canDiscard(entry.url);
+    const discardMin = effectiveDiscardMinutes(entry, group, s);
+    const discardOn = discardMin !== null && canDiscard(entry.url);
     const closeInMs = closeOn ? s.autoClose.hours * 3600_000 - idleMs : null;
-    const discardInMs = discardOn && !tab.discarded ? s.autoDiscard.minutes * 60_000 - idleMs : null;
+    const discardInMs = discardOn && !tab.discarded ? discardMin * 60_000 - idleMs : null;
     const base = { entryId: entry.id, idleMs, discardInMs, closeInMs };
     const skip = (reason: ReclaimReason) => out.push({ ...base, action: 'none', reason, discardInMs: null, closeInMs: null });
     if (tab.active) skip('active');
@@ -150,12 +165,12 @@ export function explainReclaim(items: ReclaimInput[], s: Settings, now: number):
     else if (closeInMs !== null && closeInMs <= 0) out.push({ ...base, action: 'close', reason: 'due' });
     else if (discardInMs !== null && discardInMs <= 0) out.push({ ...base, action: 'discard', reason: 'due' });
     else if (!closeOn && !discardOn)
-      out.push({ ...base, action: 'none', reason: !canDiscard(entry.url) && s.autoDiscard.enabled ? 'not-web' : 'disabled' });
+      out.push({ ...base, action: 'none', reason: !canDiscard(entry.url) && discardMin !== null ? 'not-web' : 'disabled' });
     else
       out.push({
         ...base,
         action: 'none',
-        reason: tab.discarded ? 'discarded' : discardInMs === null && s.autoDiscard.enabled && !canDiscard(entry.url) ? 'not-web' : 'waiting',
+        reason: tab.discarded ? 'discarded' : discardInMs === null && discardMin !== null && !canDiscard(entry.url) ? 'not-web' : 'waiting',
       });
   }
   return out;
@@ -178,7 +193,6 @@ export function planReclaim(items: ReclaimInput[], s: Settings, now: number): Re
  */
 export function sleepCountdowns(items: ReclaimInput[], s: Settings, now: number, nextTick: number, windowMs = 30_000, periodMs = 60_000) {
   const out = new Map<string, number>();
-  if (!s.autoDiscard.enabled) return out;
   let tick = nextTick;
   while (tick < now - 1000) tick += periodMs; // 闹钟时间可能刚过、还没刷新
   for (const x of explainReclaim(items, s, now)) {
