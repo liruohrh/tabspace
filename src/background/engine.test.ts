@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { NO_TAB } from '../core/model';
+import { parseOneTabHtmlForTest, readFixture } from '../test/fixtures';
 import { FakeChrome, makeHarness } from '../test/harness';
 
 async function installed(opts: Parameters<typeof makeHarness>[0] = {}) {
@@ -417,6 +418,24 @@ describe('导入导出', () => {
     expect(after.tabId).toBe(before.tabId);
     expect(after.title).toBe(before.title);
     expect(await h.db.spaces.count()).toBe(1);
+  });
+
+  it('importLinks：导入 OneTab 页面，记录变 Space、嵌套记录变分组、跨记录的重复网址跳过', async () => {
+    const h = await makeHarness();
+    const r = await h.cmd(() => h.engine.importLinks(parseOneTabHtmlForTest(readFixture('onetab.html'))));
+    expect(r).toEqual({ spaces: 2, groups: 2, entries: 6, skipped: 1 });
+
+    const fe = (await h.db.spaces.toArray()).find((s) => s.name === '前端')!;
+    const groups = await h.db.groups.where('spaceId').equals(fe.id).toArray();
+    const urlsOf = async (groupId: string) =>
+      (await h.db.entries.where('groupId').equals(groupId).sortBy('order')).map((e) => e.url);
+    expect(await urlsOf((await h.groupOf(fe.id, 'default')).id)).toEqual(['https://www.example.com/start', 'http://127.0.0.1:8080/']);
+    expect(await urlsOf(groups.find((g) => g.name === '文档')!.id)).toEqual(['https://docs.example.org/guide#intro', 'https://docs.example.org/api']);
+    expect(await urlsOf(groups.find((g) => g.name === '工具')!.id)).toEqual(['https://tools.example.net/']);
+
+    const read = (await h.db.spaces.toArray()).find((s) => s.name === '阅读')!;
+    expect(await urlsOf((await h.groupOf(read.id, 'default')).id)).toEqual(['https://blog.example.com/post/1']);
+    expect((await h.db.entries.toArray()).every((e) => e.tabId === NO_TAB)).toBe(true);
   });
 });
 

@@ -1,11 +1,5 @@
-import { DOMParser } from 'linkedom';
 import { describe, expect, it } from 'vitest';
-import { parseOneTabDocument } from './linkImport';
-
-/** 按 OneTab 导出页的结构造一小段 HTML */
-function parse(html: string) {
-  return parseOneTabDocument(new DOMParser().parseFromString(html, 'text/html') as unknown as Document);
-}
+import { parseOneTabHtmlForTest as parse, readFixture } from '../test/fixtures';
 
 describe('OneTab 导出解析', () => {
   it('顶层记录变成 Space，嵌套记录变成分组，直接链接留在 Space 下', () => {
@@ -38,5 +32,36 @@ describe('OneTab 导出解析', () => {
   it('空记录（“全部”、回收站）不会变成空 Space', () => {
     const data = parse(`<div class="tabGroup"><div class="tabGroupBody"><span class="editInPlaceLabelSpan">全部</span></div></div>`);
     expect(data.spaces).toEqual([]);
+  });
+
+  it('真实 OneTab 另存页面的结构（虚构网址）：侧边栏目录、回收站、空的第二个标签都不影响结果', () => {
+    const data = parse(readFixture('onetab.html'));
+    expect(data.spaces).toEqual([
+      {
+        name: '前端',
+        links: [
+          { url: 'https://www.example.com/start', title: '开始 页面' },
+          { url: 'http://127.0.0.1:8080/', title: '127.0.0.1' },
+        ],
+        groups: [
+          {
+            name: '文档',
+            links: [
+              { url: 'https://docs.example.org/guide#intro', title: '指南' },
+              { url: 'https://docs.example.org/api', title: 'https://docs.example.org/api' },
+            ],
+          },
+          { name: '工具', links: [{ url: 'https://tools.example.net/', title: '工具箱' }] },
+        ],
+      },
+      {
+        name: '阅读',
+        links: [
+          { url: 'https://blog.example.com/post/1', title: '文章一' },
+          { url: 'https://www.example.com/start#top', title: '开始页面（重复）' },
+        ],
+        groups: [],
+      },
+    ]);
   });
 });
