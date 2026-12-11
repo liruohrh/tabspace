@@ -2,7 +2,7 @@
   "name": "tabspace",
   "description": "现代化标签管理：Space、分组，关闭不等于移除",
   "private": true,
-  "version": "0.2.1",
+  "version": "0.2.2",
   "type": "module",
   "scripts": {
     "dev": "wxt",
