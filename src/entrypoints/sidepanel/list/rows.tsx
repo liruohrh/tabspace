@@ -23,7 +23,7 @@ export const RowEnterContext = createContext<{ current: boolean }>({ current: fa
 function useEnterClass() {
   const ctx = useContext(RowEnterContext);
   const [enter] = useState(() => ctx.current);
-  return enter ? 'animate-in fade-in-0 slide-in-from-left-1 duration-200 ease-out' : '';
+  return enter ? 'animate-in fade-in-0 slide-in-from-left-1 duration-200 ease-out motion-reduce:animate-none' : '';
 }
 
 export function EmptyRow({ rowProps, cls }: { rowProps: RowProps; cls?: string }) {

@@ -122,6 +122,14 @@ export function App() {
   // 拖动 5px 才算拖拽，普通点击不受影响；键盘：聚焦条目后按空格/回车开始拖动
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
 
+  // 切换 Space 时列表从切换方向滑入：往右边的 Space 切，新列表从右侧进来
+  const spaceIndex = spaces.findIndex((s) => s.id === spaceId);
+  const prevIndex = useRef(spaceIndex);
+  const slideDir = spaceIndex === prevIndex.current ? 1 : Math.sign(spaceIndex - prevIndex.current);
+  useEffect(() => {
+    prevIndex.current = spaceIndex;
+  }, [spaceIndex]);
+
   if (!settings || windowId === null || !space) return <Loading />;
 
   const ListView = settings.virtualList ? VirtualEntryList : SortableEntryList;
@@ -193,13 +201,13 @@ export function App() {
         onCancel={sel.clear}
       />
 
-      {/* 主体：列表 / 搜索结果 / 最近移除。切换 Space 时列表从切换方向滑入 */}
+      {/* 主体：列表 / 搜索结果 / 最近移除 */}
       <div className="relative mt-1.5 flex min-h-0 flex-1 flex-col">
         {/* 只做进场：旧视图立即移除，不和新视图同时存在 */}
         <motion.div
             key={view === 'removed' ? 'removed' : searching ? 'search' : 'list:' + spaceId}
             className="flex min-h-0 flex-1 flex-col"
-            initial={{ opacity: 0, x: view === 'list' && !searching ? 14 : 0, y: view === 'list' && !searching ? 0 : 6 }}
+            initial={{ opacity: 0, x: view === 'list' && !searching ? 16 * slideDir : 0, y: view === 'list' && !searching ? 0 : 6 }}
             animate={{ opacity: 1, x: 0, y: 0 }}
             transition={{ duration: 0.22, ease: ease.out }}
           >
