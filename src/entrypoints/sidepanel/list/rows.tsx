@@ -178,7 +178,7 @@ export function EntryRow({
       data-active={isActive || undefined}
       aria-selected={sel || undefined}
       className={cn(
-        'group/e relative flex cursor-default items-center gap-2 rounded-md pr-1 pl-6 text-[13px] select-none',
+        'group/e relative flex cursor-default items-center gap-2 rounded-md pr-1 pl-6 text-[13px] outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50',
         // 当前标签：强调色淡底 + 左侧强调条
         isActive
           ? 'bg-highlight before:absolute before:inset-y-[7px] before:left-2 before:w-[3px] before:rounded-full before:bg-primary'
