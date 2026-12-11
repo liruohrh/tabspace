@@ -84,9 +84,11 @@ function Toc({ active }: { active: SectionId }) {
   );
 }
 
-function useScrollSpy() {
+/** ready：分区渲染出来之后才能观察（设置读取完之前页面是空的） */
+function useScrollSpy(ready: boolean) {
   const [active, setActive] = useState<SectionId>('appearance');
   useEffect(() => {
+    if (!ready) return;
     const io = new IntersectionObserver(
       (list) => {
         const top = list.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
@@ -99,7 +101,7 @@ function useScrollSpy() {
       if (el) io.observe(el);
     }
     return () => io.disconnect();
-  }, []);
+  }, [ready]);
   return active;
 }
 
@@ -111,7 +113,7 @@ export function Options() {
   const [side, setSide] = useState<'left' | 'right' | 'unknown'>('unknown');
   const fileRef = useRef<HTMLInputElement>(null);
   const scope = useRef<HTMLDivElement>(null);
-  const active = useScrollSpy();
+  const active = useScrollSpy(!!s);
   usePageEntrance(scope, [!!s]);
 
   useEffect(() => {
