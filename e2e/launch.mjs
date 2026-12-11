@@ -12,7 +12,9 @@ import { chromium } from 'playwright';
 import puppeteer from 'puppeteer-core';
 
 const EXT = path.resolve('.output/chrome-mv3');
-const CHROME = process.env.CHROME_PATH || ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable'].find((p) => fs.existsSync(p));
+const CHROME =
+  process.env.CHROME_PATH ||
+  ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((p) => fs.existsSync(p));
 const CHROMIUM =
   process.env.CHROMIUM ||
   [1255, 1234, 1169].map((r) => path.join(os.homedir(), `.cache/ms-playwright/chromium-${r}/chrome-linux64/chrome`)).find((p) => fs.existsSync(p));
