@@ -29,6 +29,7 @@ export const COMMANDS = [
   'mergeDuplicates',
   'exportData',
   'importData',
+  'importLinks',
   'reclaimNow',
   'reclaimStatus',
   'discardEntries',

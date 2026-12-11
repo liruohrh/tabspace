@@ -1,5 +1,6 @@
 import type { TabspaceDB } from '../core/db';
 import { getMeta, setMeta } from '../core/db';
+import type { LinkImportData, LinkImportLink } from '../core/linkImport';
 import type { Ask, Entry, Group, GroupKind, LogCat, LogLevel, RemoveReason, RemovedEntry, Space } from '../core/model';
 import { NO_TAB, isOpen } from '../core/model';
 import { byOrder, computeMoves, desiredWindowOrder, keyAfter, keyBetween, reorderFromNative, sortGroups } from '../core/order';
@@ -1358,6 +1359,107 @@ export class Engine {
       );
     }
     return { spaces: data.spaces.length, groups: data.groups.length, entries: data.entries.length };
+  }
+
+  /**
+   * 导入简单结构的链接（OneTab 导出的 HTML 等）。
+   * 同名的 Space / 分组直接复用；同一个网址（按 urlKey，忽略 #hash）只保留先遇到的那条，
+   * 已有条目不移动、不改动。直接挂在记录下的链接放进默认分组。
+   */
+  async importLinks(data: LinkImportData) {
+    if (!data || !Array.isArray(data.spaces)) throw new Error('不是有效的链接导入数据');
+    const seen = new Set((await this.db.entries.toArray()).map((e) => urlKey(e.url)).filter(Boolean));
+    const spacesByName = new Map((await this.db.spaces.toArray()).map((s) => [s.name.trim(), s]));
+    const lastByGroup = new Map<string, string | null>();
+    const rows: Entry[] = [];
+    let spaces = 0;
+    let groups = 0;
+    let skipped = 0;
+
+    const ensureSpace = async (name: string) => {
+      const hit = spacesByName.get(name);
+      if (hit) return hit;
+      const created = await this.createSpaceInternal(name, '🗂️');
+      spacesByName.set(name, created);
+      spaces++;
+      return created;
+    };
+
+    const ensureGroup = async (spaceId: string, name: string) => {
+      const groupsInSpace = await this.db.groups.where('spaceId').equals(spaceId).toArray();
+      const hit = groupsInSpace.find((g) => g.name.trim() === name);
+      if (hit) return hit;
+      const id = await this.createGroup(spaceId, name);
+      groups++;
+      return (await this.db.groups.get(id))!;
+    };
+
+    /** 先过滤掉已有 / 本次已出现的网址，避免为了一份全是重复链接的记录新建空 Space */
+    const takeNewLinks = (links: LinkImportData['spaces'][number]['links']) => {
+      const out: { url: string; title: string }[] = [];
+      for (const raw of links ?? []) {
+        const link: Partial<LinkImportLink> = typeof raw === 'string' ? { url: raw } : (raw ?? {});
+        const url = typeof link.url === 'string' ? link.url.trim() : '';
+        if (!url || isTrivialUrl(url) || !/^[a-z][a-z0-9+.-]*:/i.test(url)) continue;
+        const key = urlKey(url);
+        if (seen.has(key)) {
+          skipped++;
+          continue;
+        }
+        seen.add(key);
+        out.push({ url, title: (typeof link.title === 'string' && link.title.trim()) || url });
+      }
+      return out;
+    };
+
+    const append = async (spaceId: string, group: Group, links: { url: string; title: string }[]) => {
+      let last = lastByGroup.get(group.id);
+      if (last === undefined) last = await this.lastEntryOrder(group.id);
+      for (const { url, title } of links) {
+        last = keyAfter(last);
+        rows.push({
+          id: this.uuid(),
+          spaceId,
+          groupId: group.id,
+          url,
+          initialUrl: url,
+          title,
+          favIconUrl: '',
+          order: last,
+          keepAlive: false,
+          openerEntryId: null,
+          wasOpen: false,
+          createdAt: this.now(),
+          lastActiveAt: this.now(),
+          tabId: NO_TAB,
+          windowId: NO_TAB,
+          discarded: false,
+          audible: false,
+          restoreHint: null,
+          fresh: false,
+        });
+      }
+      lastByGroup.set(group.id, last);
+    };
+
+    for (const input of data.spaces) {
+      const name = typeof input?.name === 'string' ? input.name.trim() : '';
+      if (!name) continue;
+      const direct = takeNewLinks(input.links);
+      const inputGroups: { name: string; links: { url: string; title: string }[] }[] = [];
+      for (const g of input.groups ?? []) {
+        const groupName = typeof g?.name === 'string' ? g.name.trim() : '';
+        const links = takeNewLinks(g.links);
+        if (groupName && links.length) inputGroups.push({ name: groupName, links });
+      }
+      if (!direct.length && !inputGroups.length) continue;
+      const sp = await ensureSpace(name);
+      const def = await this.groupOfKind(sp.id, 'default');
+      await append(sp.id, def, direct);
+      for (const g of inputGroups) await append(sp.id, await ensureGroup(sp.id, g.name), g.links);
+    }
+    if (rows.length) await this.db.entries.bulkAdd(rows);
+    return { spaces, groups, entries: rows.length, skipped };
   }
 
   /** 快捷键：留下当前窗口的激活标签 */

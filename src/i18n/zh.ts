@@ -75,6 +75,11 @@ export const zh = {
   newSpace: '新建 Space',
   spaceName: 'Space 名称',
   nameLabel: '名称',
+  importLinks: {
+    done: (spaces: number, groups: number, entries: number, skipped: number) =>
+      `已导入：新增 ${spaces} 个 Space、${groups} 个分组，${entries} 个链接${skipped ? `，跳过 ${skipped} 个重复链接` : ''}`,
+    empty: '没有在文件里找到链接',
+  },
   spaceEmoji: '图标（emoji）',
   editSpace: '编辑 Space',
   deleteSpace: '删除 Space',

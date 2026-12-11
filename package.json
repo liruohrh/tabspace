@@ -41,6 +41,7 @@
     "@types/ws": "^8.18.2",
     "@wxt-dev/module-react": "^1.2.2",
     "fake-indexeddb": "^6.2.9",
+    "linkedom": "^0.18.15",
     "playwright": "^1.65.2",
     "puppeteer-core": "^26.1.0",
     "tailwindcss": "^4.3.5",

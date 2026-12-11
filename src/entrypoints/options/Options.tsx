@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { call } from '../../core/messages';
 import { type FirstAskKey, type Settings, loadSettings, onSettingsChanged, replaceSettings, saveSettings } from '../../core/settings';
+import { type LinkImportData, parseOneTabHtml } from '../../core/linkImport';
 import { t } from '../../i18n/zh';
 import { useDialogs } from '../../ui/dialogs';
 import { Button, cn } from '../../ui/primitives';
@@ -130,12 +131,42 @@ export function Options() {
     download(`tabspace-${what}-${stamp}.json`, out);
   };
 
-  const importFile = async (file: File) => {
-    let json: { format?: string; settings?: unknown; data?: Parameters<typeof call<'importData'>>[1] };
+  const importLinks = async (data: LinkImportData) => {
     try {
-      json = JSON.parse(await file.text());
+      const r = await call('importLinks', data);
+      flash(t.importLinks.done(r.spaces, r.groups, r.entries, r.skipped));
+    } catch (e) {
+      flash('导入失败：' + (e as Error).message);
+    }
+  };
+
+  const importFile = async (file: File) => {
+    const text = await file.text();
+    // OneTab 导出的 HTML：每个记录变成一个 Space，记录里的分组变成分组
+    if (/\.html?$/i.test(file.name) || /^\s*(?:<!doctype html|<html[\s>])/i.test(text)) {
+      try {
+        const data = parseOneTabHtml(text);
+        if (!data.spaces.length) return flash(t.importLinks.empty);
+        await importLinks(data);
+      } catch (e) {
+        flash('导入失败：' + (e as Error).message);
+      }
+      return;
+    }
+    let json: {
+      format?: string;
+      settings?: unknown;
+      data?: Parameters<typeof call<'importData'>>[1];
+      spaces?: LinkImportData['spaces'];
+    };
+    try {
+      json = JSON.parse(text);
     } catch {
-      return flash('文件不是有效的 JSON');
+      return flash('文件不是有效的 JSON，也不是 OneTab 导出的 HTML');
+    }
+    if (json.format === 'tabspace-links') {
+      if (!Array.isArray(json.spaces)) return flash('tabspace-links 文件里缺少 spaces');
+      return importLinks({ spaces: json.spaces });
     }
     if (json.format !== 'tabspace-bundle') return flash('不是 tabspace 导出的文件');
     if (json.settings) {
@@ -281,7 +312,9 @@ export function Options() {
         </Section>
 
         <Section title="导入 / 导出">
-          <div className="text-xs text-zinc-500">设置会通过 Chrome 账号自动同步；条目数据需要手动导出导入。</div>
+          <div className="text-xs text-zinc-500">
+            设置会通过 Chrome 账号自动同步；条目数据需要手动导出导入。也可以选择 OneTab 导出的 HTML：每个记录变成一个 Space，记录里的分组变成分组；同名 Space / 分组复用，重复网址跳过。
+          </div>
           <div className="flex flex-wrap gap-2">
             <Button onClick={() => void exportWhat('all')}>导出全部</Button>
             <Button onClick={() => void exportWhat('settings')}>仅导出设置</Button>
@@ -292,7 +325,7 @@ export function Options() {
             <input
               ref={fileRef}
               type="file"
-              accept="application/json,.json"
+              accept="application/json,.json,.html,.htm,text/html"
               hidden
               onChange={(e) => {
                 const f = e.target.files?.[0];

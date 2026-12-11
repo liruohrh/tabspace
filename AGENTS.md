@@ -44,3 +44,4 @@ Chrome MV3 侧边栏插件，接管标签管理：条目是真身，Chrome 标�
 - 扩展重新加载后 `storage.session` 会被清空，看起来像浏览器刚启动。`boot()` 会检查绑定的 tabId 是否还有效，再决定按哪种情况处理。
 - WXT 会因为运行时注册的内容脚本自动加上 `host_permissions: <all_urls>`，在 `wxt.config.ts` 的 `build:manifestGenerated` 钩子里把它删掉了，不要恢复。
 - 推送标签时，GitHub 运行的是**标签所在提交**里的 workflow，之后改 workflow 不影响已有标签；要重发旧版本，得让标签指向带新 workflow 的提交再强制推送。另外 `actions/checkout` 会把触发的标签改写成轻量标签，workflow 里读不到标签说明。
+- OneTab 导出的 HTML 里，嵌套分组的链接也在父记录的 DOM 里；解析时要用 `a.closest('.tabGroup')` 判断链接归哪个分组，否则父记录会多算子分组的链接。侧边栏的「全部」、回收站是空记录，跳过。

@@ -363,6 +363,61 @@ describe('导入导出', () => {
     expect(await h2.db.spaces.count()).toBe(2);
     expect((await h2.entryByUrl('https://a.com'))!.wasOpen).toBe(true);
   });
+
+  it('importLinks：同名 Space / 分组复用，重复网址跳过', async () => {
+    const h = await makeHarness();
+    const first = await h.cmd(() =>
+      h.engine.importLinks({
+        spaces: [
+          { name: '工作', links: ['https://a.com', { url: 'https://a.com/#x', title: 'A' }] },
+          { name: '学习', links: ['https://b.com'], groups: [{ name: '文档', links: ['https://c.com', 'https://c.com'] }] },
+        ],
+      }),
+    );
+    expect(first).toEqual({ spaces: 2, groups: 1, entries: 3, skipped: 2 });
+
+    const work = (await h.db.spaces.toArray()).find((s) => s.name === '工作')!;
+    const study = (await h.db.spaces.toArray()).find((s) => s.name === '学习')!;
+    const workEntries = await h.db.entries.where('spaceId').equals(work.id).toArray();
+    const workDefault = await h.groupOf(work.id, 'default');
+    expect(workEntries).toHaveLength(1);
+    expect(workEntries[0].groupId).toBe(workDefault.id);
+    expect(workEntries[0].title).toBe('https://a.com');
+    expect(workEntries[0].tabId).toBe(NO_TAB);
+
+    const doc = (await h.db.groups.where('spaceId').equals(study.id).toArray()).find((g) => g.name === '文档')!;
+    expect(doc.kind).toBe('normal');
+    expect((await h.db.entries.where('groupId').equals(doc.id).toArray())).toHaveLength(1);
+
+    // 再导入一次：复用同名 Space / 分组，只加新的网址
+    const second = await h.cmd(() =>
+      h.engine.importLinks({
+        spaces: [
+          { name: '工作', links: ['https://d.com'] },
+          { name: '学习', groups: [{ name: '文档', links: ['https://e.com'] }] },
+        ],
+      }),
+    );
+    expect(second).toEqual({ spaces: 0, groups: 0, entries: 2, skipped: 0 });
+    expect(await h.db.spaces.count()).toBe(2);
+    expect(await h.db.groups.where('spaceId').equals(study.id).filter((g) => g.name === '文档').count()).toBe(1);
+  });
+
+  it('importLinks：已有条目（包括开着的标签）的网址保持原样', async () => {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'https://a.com', { active: true });
+    const h = await installed({ chrome: fake });
+    await h.cmd(() => h.engine.boot('install'));
+    const before = (await h.entryByUrl('https://a.com'))!;
+    const r = await h.cmd(() =>
+      h.engine.importLinks({ spaces: [{ name: '导入', links: [{ url: 'https://a.com/#x', title: '别的标题' }] }] }),
+    );
+    expect(r).toEqual({ spaces: 0, groups: 0, entries: 0, skipped: 1 });
+    const after = (await h.db.entries.get(before.id))!;
+    expect(after.tabId).toBe(before.tabId);
+    expect(after.title).toBe(before.title);
+    expect(await h.db.spaces.count()).toBe(1);
+  });
 });
 
 describe('日志与调试', () => {
