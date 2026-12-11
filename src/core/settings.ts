@@ -35,12 +35,19 @@ export interface Settings {
   spaceBarLabel: 'name' | 'none' | 'initial';
   /** 长列表虚拟滚动：只渲染看得见的行（条目上万时更流畅），拖拽改用浏览器原生方式 */
   virtualList: boolean;
+  /** 配色主题（每个主题都有浅色和深色两套，见 src/styles/themes.css） */
+  theme: ThemeId;
+  /** 明暗：跟随系统 / 浅色 / 深色 */
+  colorMode: 'system' | 'light' | 'dark';
   /** 调试模式：额外记录每个标签事件的详细日志 */
   debugMode: boolean;
   /** 本地调试桥：插件主动连接 ws://127.0.0.1:端口，供本机工具读取状态与执行命令（需令牌） */
   bridgeEnabled: boolean;
   bridgePort: number;
 }
+
+export const THEME_IDS = ['indigo', 'graphite', 'aurora', 'sunset'] as const;
+export type ThemeId = (typeof THEME_IDS)[number];
 
 export type FirstAskKey = 'spaceSwitchMode' | 'linkOpenTarget' | 'duplicateAction';
 
@@ -58,6 +65,8 @@ export const DEFAULT_SETTINGS: Settings = {
   uiMode: 'sidepanel',
   spaceBarLabel: 'name',
   virtualList: false,
+  theme: 'indigo',
+  colorMode: 'system',
   debugMode: false,
   bridgeEnabled: false,
   bridgePort: 17373,
@@ -76,6 +85,8 @@ export function normalizeSettings(raw: unknown): Settings {
     purgeRemoved: { ...DEFAULT_SETTINGS.purgeRemoved, ...(r.purgeRemoved ?? {}) },
     keepAliveRules: Array.isArray(r.keepAliveRules) ? r.keepAliveRules.filter((x) => typeof x === 'string') : [],
   };
+  if (!THEME_IDS.includes(s.theme)) s.theme = DEFAULT_SETTINGS.theme;
+  if (!['system', 'light', 'dark'].includes(s.colorMode)) s.colorMode = DEFAULT_SETTINGS.colorMode;
   for (const k of ['spaceSwitchMode', 'linkOpenTarget', 'duplicateAction'] as const) {
     if (s[k] === null) delete s[k];
   }
