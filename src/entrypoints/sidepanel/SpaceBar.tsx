@@ -136,7 +136,7 @@ export function SpaceBar(p: Props) {
                       animate={{ backgroundColor: s.color + '29', boxShadow: `inset 0 -2px 0 0 ${s.color}` }}
                     />
                   )}
-                  <span className="relative flex items-center gap-1">
+                  <span className="relative flex min-w-0 items-center gap-1">
                     <SpaceIconView space={s} size={label ? 18 : 20} />
                     {label && <span className="truncate text-xs font-medium">{label}</span>}
                   </span>
