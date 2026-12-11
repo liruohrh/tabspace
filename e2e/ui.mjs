@@ -126,9 +126,16 @@ try {
 
   // ＋ 新标签页 → 进临时区
   const before = (await panel.evaluate(() => chrome.tabs.query({}))).length;
-  await panel.getByRole('button', { name: '新标签页' }).click();
+  check(!(await panel.getByRole('button', { name: '新标签页' }).isVisible()), '列表里不再有单独一行的「＋ 新标签页」');
+  await panel.locator('button:has(span.italic)').first().hover();
+  await panel.locator('[title="在此分组新开标签页"]').first().click();
   await sleep(500);
-  check((await panel.evaluate(() => chrome.tabs.query({}))).length === before + 1, '「＋ 新标签页」打开了一个新标签');
+  check((await panel.evaluate(() => chrome.tabs.query({}))).length === before + 1, '临时区标题上的 ＋ 打开了一个新标签');
+  // 标题行统计（本 Space；悬停提示里有全部 Space 的合计）
+  await panel.mouse.move(5, 630);
+  check(await panel.locator('span[title^="本 Space 共 "]').isVisible(), 'Space 标题行显示总条目数');
+  check(await panel.locator('span[title*="个正在运行（全部 Space"]').isVisible(), 'Space 标题行显示运行中数量');
+  check(await panel.locator('span[title*="个休眠中（全部 Space"]').isVisible(), 'Space 标题行显示休眠中数量');
 
   // 新建 Space（≡ 菜单 → 新建 Space → 图标编辑器），并切换：首次询问弹窗
   await panel.getByTitle('菜单').click();
@@ -149,6 +156,7 @@ try {
   check(mode === 'keep', '选择被保存为设置');
   const icon = await panel.evaluate(() => chrome.runtime.sendMessage({ kind: 'cmd', name: 'exportData', args: [] }).then((r) => r.value.spaces.find((s) => s.name === '个人').icon));
   check(icon?.kind === 'lucide' && icon.value === 'Gamepad2', 'Space 图标保存为内置 SVG 图标');
+  await panel.mouse.move(5, 630);
   await panel.screenshot({ path: 'e2e/ui-top.png' });
 
   // 再切回：不再询问

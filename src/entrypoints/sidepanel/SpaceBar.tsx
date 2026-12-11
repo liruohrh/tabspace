@@ -74,14 +74,14 @@ export function SpaceBar(p: Props) {
               }}
               title={`${s.name}${i < 9 ? `（Alt+${i + 1}）` : ''}${cur ? '，双击编辑' : ''}`}
               className={cn(
-                'flex h-9 shrink-0 items-center gap-1.5 rounded-lg transition-colors',
-                cur ? 'max-w-[55%] px-2.5 font-semibold' : 'w-9 justify-center opacity-70 hover:bg-zinc-200/70 hover:opacity-100 dark:hover:bg-zinc-800',
+                'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors',
+                cur ? '' : 'opacity-60 hover:bg-zinc-200/70 hover:opacity-100 dark:hover:bg-zinc-800',
                 (over === s.id || kitOver) && 'ring-2 ring-indigo-500',
               )}
-              style={cur ? { background: s.color + '22', color: s.color } : undefined}
+              // 当前 Space：同色淡底 + 底部色条
+              style={cur ? { background: s.color + '26', boxShadow: `inset 0 -2px 0 0 ${s.color}` } : undefined}
             >
-              <SpaceIconView space={s} size={cur ? 18 : 20} />
-              {cur && <span className="truncate text-[13px]">{s.name}</span>}
+              <SpaceIconView space={s} size={20} />
             </button>
               )}
             </SpaceDrop>

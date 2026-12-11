@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { AlarmClock, BookOpen, Bug, ChevronsDownUp, ChevronsUpDown, FolderInput, PanelRight, Pencil as PencilIcon, Copy, Eye, EyeOff, FolderPlus, History, Link2, Menu as MenuIcon, Moon, Pencil, Pin, Plus, Power, RotateCcw, Search, Settings as Gear, Trash2, X, Zap } from 'lucide-react';
+import { AlarmClock, BookOpen, Bug, List, ChevronsDownUp, ChevronsUpDown, FolderInput, PanelRight, Pencil as PencilIcon, Copy, Eye, EyeOff, FolderPlus, History, Link2, Menu as MenuIcon, Moon, Pencil, Pin, Plus, Power, RotateCcw, Search, Settings as Gear, Trash2, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { db } from '../../core/db';
 import { call } from '../../core/messages';
@@ -13,7 +13,7 @@ import { type Toast, Toasts, useDialogs } from '../../ui/dialogs';
 import { Button, IconBtn, Menu, type MenuItem, cn } from '../../ui/primitives';
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, pointerWithin, useSensor, useSensors, type CollisionDetection } from '@dnd-kit/core';
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
-import { VirtualEntryList, type EntryListHandle, type GroupAction } from './EntryList';
+import { Count, VirtualEntryList, type EntryListHandle, type GroupAction } from './EntryList';
 import { SortableEntryList } from './SortableList';
 import { ensureFirstAsk } from './firstAsk';
 import { RemovedView } from './RemovedView';
@@ -123,6 +123,16 @@ export function App() {
     }, []) ?? 0;
 
   const anyExpanded = rawGroups.some((g) => !g.collapsed);
+
+  // ---- 统计：本 Space 与全部 Space 的条目数、运行中、休眠中 ----
+  const countOf = (list: Entry[]) => {
+    let running = 0;
+    let sleeping = 0;
+    for (const e of list) if (e.tabId !== NO_TAB) e.discarded ? sleeping++ : running++;
+    return { total: list.length, running, sleeping };
+  };
+  const spaceCounts = useMemo(() => countOf(entries), [entries]);
+  const allCounts = useLiveQuery(() => db.entries.toArray().then(countOf), []) ?? { total: 0, running: 0, sleeping: 0 };
 
   // ---- 即将休眠的倒计时 ----
   // 后台每分钟检查一次（闹钟 reclaim），所以标签“到期”后要等到下一次检查才真正休眠。
@@ -586,13 +596,30 @@ export function App() {
             setSelected(new Set());
           }}
           onReorder={(id, before) => void guard(() => call('reorderSpace', id, before))}
-          right={
-            <IconBtn title={t.mainMenu} onClick={mainMenu} className="h-8 w-8">
-              <MenuIcon size={16} />
-            </IconBtn>
-          }
         />
       )}
+
+      {/* Space 标题行：名称 + 统计（本 Space；悬停看全部 Space）+ 主菜单 */}
+      <div className="flex items-center gap-1.5 px-3 pt-2" onDoubleClick={() => editSpace(space)}>
+        {/* 有多个 Space 时顶部图标栏已显示图标，这里不重复；只有一个 Space 时图标栏隐藏，才在这里显示 */}
+        {spaces.length <= 1 && <SpaceIconView space={space} size={16} />}
+        <span className="min-w-0 truncate text-sm font-semibold" style={{ color: space.color }} title={t.editSpaceHint}>
+          {space.name}
+        </span>
+        {space.keepAlive && <Zap size={12} className="shrink-0 text-amber-500" />}
+        <span className="ml-auto flex shrink-0 items-center gap-2 text-xs text-zinc-400">
+          <Count icon={<List size={11} />} n={spaceCounts.total} tip={t.spaceCountTotal(spaceCounts.total, allCounts.total)} />
+          <Count
+            icon={<span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />}
+            n={spaceCounts.running}
+            tip={t.spaceCountRunning(spaceCounts.running, allCounts.running)}
+          />
+          <Count icon={<Moon size={10} />} n={spaceCounts.sleeping} tip={t.spaceCountSleeping(spaceCounts.sleeping, allCounts.sleeping)} />
+        </span>
+        <IconBtn title={t.mainMenu} onClick={mainMenu} className="h-7 w-7">
+          <MenuIcon size={15} />
+        </IconBtn>
+      </div>
 
       {/* 搜索 */}
       <div className="flex items-center gap-1 px-2 pt-2">
@@ -642,23 +669,7 @@ export function App() {
         <IconBtn title={onlyOpen ? t.showAll : t.onlyOpen} onClick={() => setOnlyOpen((v) => !v)} className={cn('h-7 w-7', onlyOpen && 'text-indigo-600 dark:text-indigo-400')}>
           {onlyOpen ? <EyeOff size={15} /> : <Eye size={15} />}
         </IconBtn>
-        {spaces.length <= 1 && (
-          <IconBtn title={t.mainMenu} onClick={mainMenu} className="h-7 w-7">
-            <MenuIcon size={15} />
-          </IconBtn>
-        )}
       </div>
-
-      {/* 新标签页 */}
-      {view === 'list' && !searching && (
-        <button
-          onClick={() => void guard(() => call('newTab', windowId))}
-          className="mx-1.5 mt-1.5 flex items-center gap-2 rounded-md px-2 py-1 text-[13px] text-zinc-500 hover:bg-zinc-200/60 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
-        >
-          <Plus size={15} />
-          {t.newTab}
-        </button>
-      )}
 
       {/* 多选操作条 */}
       {selected.size > 0 && view === 'list' && !searching && (

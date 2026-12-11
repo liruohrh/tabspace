@@ -206,7 +206,7 @@ export function EmptyRow({ rowProps, cls }: { rowProps: RowProps; cls?: string }
 }
 
 /** 数量：图标 + 数字，悬停显示说明 */
-function Count({ icon, n, tip, className }: { icon: ReactNode; n: number; tip: string; className?: string }) {
+export function Count({ icon, n, tip, className }: { icon: ReactNode; n: number; tip: string; className?: string }) {
   return (
     <span title={tip} className={cn('inline-flex items-center gap-0.5 font-normal tabular-nums', className)}>
       {icon}
