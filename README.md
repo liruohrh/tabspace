@@ -35,9 +35,13 @@ Chrome 137+ 正式版不支持命令行加载扩展，`pnpm dev` 不会自动打
 src/core/         纯逻辑与数据（模型、数据库、设置、排序、搜索、导入）
 src/background/   后台引擎（唯一写数据库的地方）、调试桥
 src/entrypoints/  后台入口、侧边栏、设置页、日志页、帮助页、可选浮层
-src/ui/  src/i18n/  通用组件、界面文案
+src/components/   ui/：shadcn 组件；motion/：动效小组件；app/：跨页面的业务组件
+src/styles/  src/theme/  主题变量（每个配色都有浅色 / 深色）与主题切换
+src/i18n/         界面文案
 e2e/  tools/      端到端测试；调试桥命令行、图标生成、发布说明
 ```
+
+界面的设计决定（组件、主题、动效原则、侧边栏版式）见 [DESIGN.md](DESIGN.md)。
 
 ## 调试桥
 
