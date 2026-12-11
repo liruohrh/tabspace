@@ -38,7 +38,7 @@ import { TAB_MODE } from './hooks/useWindowContext';
 import type { GroupAction } from './list/model';
 
 const SEP: MenuItem = { separator: true, label: '' };
-const at = (ev: React.MouseEvent): MenuAnchor => ({ x: ev.clientX, y: ev.clientY });
+const at = (ev: React.MouseEvent): MenuAnchor => ({ x: ev.clientX, y: ev.clientY, contextMenu: ev.type === 'contextmenu' });
 
 interface Deps {
   settings: Settings | null;
@@ -182,7 +182,7 @@ export function usePanelMenus({ settings, windowId, activeTabId, data, actions, 
 
   const spaceMenu = useCallback(
     (ev: React.MouseEvent, s: Space) =>
-      openMenu({ x: ev.clientX, y: ev.clientY + 4 }, [
+      openMenu({ ...at(ev), y: ev.clientY + 4 }, [
         { label: t.editSpace, icon: <Pencil />, onSelect: () => actions.editSpace(s) },
         { label: t.keepAlive, icon: <Zap />, checked: s.keepAlive, onSelect: () => void guard(() => call('setKeepAlive', 'space', [s.id], !s.keepAlive)) },
         SEP,
