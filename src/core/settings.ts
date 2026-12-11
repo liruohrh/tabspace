@@ -31,6 +31,8 @@ export interface Settings {
   paletteEnabled: boolean;
   /** 界面位置：侧边栏；固定标签页（像 OneTab，钉在标签栏最左边）；两者都用 */
   uiMode: 'sidepanel' | 'pinnedTab' | 'both';
+  /** 长列表虚拟滚动：只渲染看得见的行（条目上万时更流畅），拖拽改用浏览器原生方式 */
+  virtualList: boolean;
   /** 调试模式：额外记录每个标签事件的详细日志 */
   debugMode: boolean;
   /** 本地调试桥：插件主动连接 ws://127.0.0.1:端口，供本机工具读取状态与执行命令（需令牌） */
@@ -52,6 +54,7 @@ export const DEFAULT_SETTINGS: Settings = {
   keepAliveRules: [],
   paletteEnabled: false,
   uiMode: 'sidepanel',
+  virtualList: false,
   debugMode: false,
   bridgeEnabled: false,
   bridgePort: 17373,

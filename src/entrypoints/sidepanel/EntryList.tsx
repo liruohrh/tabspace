@@ -50,14 +50,16 @@ interface Props {
   onGroupAction(action: GroupAction, group: Group): void;
   onDropEntries(ids: string[], groupId: string, beforeEntryId: string | null): void;
   onDropGroup(groupId: string, beforeGroupId: string | null): void;
+  /** 拖到顶部 Space 图标上（拖拽库模式下由列表统一处理） */
+  onDropToSpace(ids: string[], spaceId: string): void;
 }
+
+export type EntryListProps = Props;
 
 const H = { group: 30, entry: 28, empty: 24 } as const;
 
-export const EntryList = forwardRef<EntryListHandle, Props>(function EntryList(p, ref) {
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const [drop, setDrop] = useState<{ key: string; pos: DropPos } | null>(null);
-
+/** 把分组和条目展开成显示用的行（分组标题、条目、空分组占位） */
+export function useRows(p: Pick<Props, 'groups' | 'entries' | 'onlyOpen'>) {
   const byGroup = useMemo(() => {
     const m = new Map<string, Entry[]>();
     for (const e of p.entries) (m.get(e.groupId) ?? m.set(e.groupId, []).get(e.groupId)!).push(e);
@@ -83,6 +85,20 @@ export const EntryList = forwardRef<EntryListHandle, Props>(function EntryList(p
   }, [p.groups, byGroup, p.onlyOpen]);
 
   const visibleEntryIds = useMemo(() => rows.flatMap((r) => (r.kind === 'entry' ? [r.entry.id] : [])), [rows]);
+  return { rows, byGroup, visibleEntryIds };
+}
+
+/** 行的外层属性：由列表实现提供（拖拽绑定、定位样式、ref） */
+export type RowProps = React.HTMLAttributes<HTMLDivElement> & { ref?: React.Ref<HTMLDivElement> };
+
+/**
+ * 虚拟滚动列表：只渲染看得见的行，条目上万时也流畅。
+ * 虚拟滚动下屏幕外的行不存在，拖拽库无法工作，所以用浏览器原生拖拽（没有让位动画）。
+ */
+export const VirtualEntryList = forwardRef<EntryListHandle, Props>(function VirtualEntryList(p, ref) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [drop, setDrop] = useState<{ key: string; pos: DropPos } | null>(null);
+  const { rows, byGroup, visibleEntryIds } = useRows(p);
 
   const v = useVirtualizer({
     count: rows.length,
@@ -154,35 +170,40 @@ export const EntryList = forwardRef<EntryListHandle, Props>(function EntryList(p
         {v.getVirtualItems().map((vi) => {
           const row = rows[vi.index];
           const style = { position: 'absolute' as const, top: 0, left: 0, right: 0, height: vi.size, transform: `translateY(${vi.start}px)` };
-          const common = {
+          const common: RowProps = {
             style,
             onDragOver: (e: React.DragEvent) => onDragOver(e, row),
             onDrop: (e: React.DragEvent) => onDrop(e, row),
           };
-          if (row.kind === 'group') return <GroupRow key={row.key} row={row} p={p} common={common} cls={indicator(row.key)} />;
-          if (row.kind === 'empty')
-            return (
-              <div key={row.key} {...common} className={cn('pl-7 text-xs leading-6 text-zinc-400', indicator(row.key))}>
-                {t.emptyGroup}
-              </div>
-            );
-          return (
-            <EntryRow
-              key={row.key}
-              row={row}
-              p={p}
-              common={common}
-              cls={indicator(row.key)}
-              visibleEntryIds={visibleEntryIds}
-            />
-          );
+          if (row.kind === 'group') {
+            const draggable = row.group.kind === 'normal';
+            const rp: RowProps = draggable
+              ? { ...common, draggable, onDragStart: (e) => startDrag(e, { type: 'group', id: row.group.id }), onDragEnd: endDrag }
+              : common;
+            return <GroupRow key={row.key} row={row} p={p} rowProps={rp} cls={indicator(row.key)} />;
+          }
+          if (row.kind === 'empty') return <EmptyRow key={row.key} rowProps={common} cls={indicator(row.key)} />;
+          const sel = p.selected.has(row.entry.id);
+          const rp: RowProps = {
+            ...common,
+            draggable: true,
+            onDragStart: (e) => startDrag(e, { type: 'entries', ids: sel ? [...p.selected] : [row.entry.id] }),
+            onDragEnd: endDrag,
+          };
+          return <EntryRow key={row.key} row={row} p={p} rowProps={rp} cls={indicator(row.key)} visibleEntryIds={visibleEntryIds} />;
         })}
       </div>
     </div>
   );
 });
 
-type Common = { style: React.CSSProperties; onDragOver: (e: React.DragEvent) => void; onDrop: (e: React.DragEvent) => void };
+export function EmptyRow({ rowProps, cls }: { rowProps: RowProps; cls?: string }) {
+  return (
+    <div {...rowProps} className={cn('pl-7 text-xs leading-6 text-zinc-400', cls)}>
+      {t.emptyGroup}
+    </div>
+  );
+}
 
 /** 数量：图标 + 数字，悬停显示说明 */
 function Count({ icon, n, tip, className }: { icon: ReactNode; n: number; tip: string; className?: string }) {
@@ -194,7 +215,7 @@ function Count({ icon, n, tip, className }: { icon: ReactNode; n: number; tip: s
   );
 }
 
-function GroupRow({ row, p, common, cls }: { row: Extract<Row, { kind: 'group' }>; p: Props; common: Common; cls: string }) {
+export function GroupRow({ row, p, rowProps, cls }: { row: Extract<Row, { kind: 'group' }>; p: Props; rowProps: RowProps; cls?: string }) {
   const g = row.group;
   const name = g.kind === 'temp' ? t.temp : g.kind === 'default' ? t.default : g.name;
   const closed = row.count - row.openCount - row.sleepCount;
@@ -213,10 +234,7 @@ function GroupRow({ row, p, common, cls }: { row: Extract<Row, { kind: 'group' }
   ];
   return (
     <div
-      {...common}
-      draggable={g.kind === 'normal'}
-      onDragStart={(e) => startDrag(e, { type: 'group', id: g.id })}
-      onDragEnd={endDrag}
+      {...rowProps}
       onContextMenu={(e) => {
         e.preventDefault();
         p.onGroupMenu(e, g);
@@ -303,17 +321,17 @@ function SleepCountdown({ ms }: { ms: number }) {
   );
 }
 
-function EntryRow({
+export function EntryRow({
   row,
   p,
-  common,
+  rowProps,
   cls,
   visibleEntryIds,
 }: {
   row: Extract<Row, { kind: 'entry' }>;
   p: Props;
-  common: Common;
-  cls: string;
+  rowProps: RowProps;
+  cls?: string;
   visibleEntryIds: string[];
 }) {
   const e = row.entry;
@@ -325,10 +343,7 @@ function EntryRow({
   const soon = p.sleepSoon.get(e.id);
   return (
     <div
-      {...common}
-      draggable
-      onDragStart={(ev) => startDrag(ev, { type: 'entries', ids: sel ? [...p.selected] : [e.id] })}
-      onDragEnd={endDrag}
+      {...rowProps}
       onClick={(ev) => p.onEntryClick(ev, e, visibleEntryIds)}
       onAuxClick={(ev) => {
         if (ev.button === 1) {

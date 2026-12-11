@@ -196,6 +196,12 @@ export function Options() {
             />
           </Row>
           <Row
+            label="长列表虚拟滚动"
+            hint="默认关闭：所有条目都渲染，拖拽时其他条目会平滑让位，也能用键盘拖拽。条目上万、觉得卡时再开启：只渲染看得见的行，拖拽改用浏览器原生方式（没有让位动画）。"
+          >
+            <Toggle checked={s.virtualList} onChange={(v) => set({ virtualList: v })} />
+          </Row>
+          <Row
             label="侧边栏在左还是右"
             hint={`当前：${side === 'left' ? '左侧' : side === 'right' ? '右侧' : '未知（需要 Chrome 140 及以上才能读取）'}。Chrome 不允许插件修改侧边栏位置，需要在 Chrome 的「外观」设置里改「侧边栏位置」。`}
           >

@@ -11,7 +11,10 @@ import { type Settings, loadSettings, onSettingsChanged, saveSettings } from '..
 import { t } from '../../i18n/zh';
 import { type Toast, Toasts, useDialogs } from '../../ui/dialogs';
 import { Button, IconBtn, Menu, type MenuItem, cn } from '../../ui/primitives';
-import { EntryList, type EntryListHandle, type GroupAction } from './EntryList';
+import { DndContext, KeyboardSensor, PointerSensor, closestCenter, pointerWithin, useSensor, useSensors, type CollisionDetection } from '@dnd-kit/core';
+import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
+import { VirtualEntryList, type EntryListHandle, type GroupAction } from './EntryList';
+import { SortableEntryList } from './SortableList';
 import { ensureFirstAsk } from './firstAsk';
 import { RemovedView } from './RemovedView';
 import { SearchResults } from './SearchResults';
@@ -20,6 +23,12 @@ import { IconEditor, type IconEditorProps } from './IconEditor';
 import { SPACE_COLORS, SpaceIconView, iconOf } from '../../ui/spaceIcons';
 
 type MenuState = { x: number; y: number; items: MenuItem[] } | null;
+
+/** 拖到 Space 图标上要求指针在图标内；其余按最近的行 */
+const collision: CollisionDetection = (args) => {
+  const within = pointerWithin(args).filter((c) => String(c.id).startsWith('s:'));
+  return within.length ? within : closestCenter({ ...args, droppableContainers: args.droppableContainers.filter((c) => !String(c.id).startsWith('s:')) });
+};
 
 /** 同一个页面既用作侧边栏，也用作「固定标签页」模式下的标签（?mode=tab） */
 const TAB_MODE = new URLSearchParams(location.search).get('mode') === 'tab';
@@ -41,6 +50,11 @@ export function App() {
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<EntryListHandle>(null);
   const resultsRef = useRef<Entry[]>([]);
+  // 拖动 5px 才算拖拽，普通点击不受影响；键盘：聚焦条目后按空格/回车开始拖动
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
   const windowIdRef = useRef<number | null>(null);
   windowIdRef.current = windowId;
 
@@ -549,6 +563,7 @@ export function App() {
     return <div className="p-4 text-[13px] text-zinc-400">加载中…</div>;
   }
 
+  const ListView = settings.virtualList ? VirtualEntryList : SortableEntryList;
   const body = (
     <div
       className={cn(
@@ -686,7 +701,7 @@ export function App() {
           onMenu={entryMenu}
         />
       ) : (
-        <EntryList
+        <ListView
           ref={listRef}
           groups={groups}
           entries={entries}
@@ -707,6 +722,10 @@ export function App() {
             setSelected(new Set());
           }}
           onDropGroup={(gid, before) => void guard(() => call('reorderGroup', gid, before))}
+          onDropToSpace={(ids, sid) => {
+            void guard(() => call('moveEntriesToSpace', ids, sid));
+            setSelected(new Set());
+          }}
         />
       )}
 
@@ -732,5 +751,10 @@ export function App() {
       {editor && <IconEditor {...editor} onClose={() => setEditor(null)} />}
     </div>
   );
-  return TAB_MODE ? <div className="min-h-screen bg-zinc-100 dark:bg-zinc-950">{body}</div> : body;
+  const wrapped = (
+    <DndContext sensors={sensors} collisionDetection={collision} autoScroll>
+      {body}
+    </DndContext>
+  );
+  return TAB_MODE ? <div className="min-h-screen bg-zinc-100 dark:bg-zinc-950">{wrapped}</div> : wrapped;
 }

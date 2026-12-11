@@ -166,15 +166,66 @@ try {
   await panel.keyboard.press('Escape');
   await sleep(200);
 
-  // 拖拽 gamma 到 alpha 之前（同组内排序，确实改变顺序）
-  const src = panel.getByText('页面 gamma');
-  const dst = panel.getByText('页面 alpha');
-  await src.dragTo(dst, { targetPosition: { x: 10, y: 2 } });
-  await sleep(500);
-  const order = await panel.$$eval('span.truncate', (els) => els.map((e) => e.textContent).filter((x) => x?.startsWith('页面')));
-  check(order.indexOf('页面 gamma') < order.indexOf('页面 alpha'), '拖拽排序生效：' + order.join(' / '));
-  const tabOrder = await sw.evaluate(() => chrome.tabs.query({ windowType: 'normal' }).then((ts) => ts.sort((a, b) => a.index - b.index).map((t) => t.title)));
+  const titles = () => panel.$$eval('span.truncate', (els) => els.map((e) => e.textContent).filter((x) => x?.startsWith('页面')));
+  const tabTitles = () => sw.evaluate(() => chrome.tabs.query({ windowType: 'normal' }).then((ts) => ts.sort((a, b) => a.index - b.index).map((t) => t.title)));
+
+  // 默认（不用虚拟滚动）：dnd-kit，用逐步移动的鼠标拖（它靠指针事件，不是原生拖放）
+  const dragKit = async (from, to, dy) => {
+    const a = await panel.getByText(from).boundingBox();
+    const b = await panel.getByText(to).boundingBox();
+    await panel.mouse.move(a.x + 10, a.y + a.height / 2);
+    await panel.mouse.down();
+    await panel.mouse.move(a.x + 10, a.y + a.height / 2 + (dy > 0 ? 8 : -8), { steps: 4 });
+    await panel.mouse.move(b.x + 10, b.y + b.height / 2 + dy, { steps: 12 });
+    await sleep(150);
+    await panel.mouse.up();
+    await sleep(600);
+  };
+  await dragKit('页面 gamma', '页面 alpha', -4);
+  let order = await titles();
+  check(order.indexOf('页面 gamma') < order.indexOf('页面 alpha'), '拖拽（dnd-kit）排序生效：' + order.join(' / '));
+  let tabOrder = await tabTitles();
   check(tabOrder.indexOf('页面 gamma') < tabOrder.indexOf('页面 alpha'), 'Chrome 真实标签顺序跟随：' + tabOrder.join(' / '));
+  // 拖到默认分组里
+  await dragKit('页面 alpha', '页面 beta', 4);
+  const alphaGroup = await panel.evaluate(() =>
+    chrome.runtime.sendMessage({ kind: 'cmd', name: 'exportData', args: [] }).then((r) => {
+      const e = r.value.entries.find((x) => x.title === '页面 alpha');
+      return r.value.groups.find((g) => g.id === e.groupId).kind;
+    }),
+  );
+  check(alphaGroup === 'default', '拖拽（dnd-kit）跨分组：alpha 进入默认分组');
+
+  // 拖到顶部 Space 图标上 → 移到那个 Space
+  {
+    const src = await panel.getByText('页面 beta').boundingBox();
+    const dst = await panel.locator('button[title^="个人"]').boundingBox();
+    await panel.mouse.move(src.x + 10, src.y + src.height / 2);
+    await panel.mouse.down();
+    await panel.mouse.move(src.x + 10, src.y + src.height / 2 - 8, { steps: 4 });
+    await panel.mouse.move(dst.x + dst.width / 2, dst.y + dst.height / 2, { steps: 15 });
+    await sleep(150);
+    await panel.mouse.up();
+    await sleep(600);
+    const sp = await panel.evaluate(() =>
+      chrome.runtime.sendMessage({ kind: 'cmd', name: 'exportData', args: [] }).then((r) => {
+        const e = r.value.entries.find((x) => x.title === '页面 beta');
+        return r.value.spaces.find((s) => s.id === e.spaceId).name;
+      }),
+    );
+    check(sp === '个人', '拖拽（dnd-kit）到 Space 图标：beta 移到「个人」');
+  }
+
+  // 虚拟滚动模式：原生拖放
+  await panel.evaluate(async () => {
+    const got = await chrome.storage.sync.get('settings');
+    await chrome.storage.sync.set({ settings: { ...(got.settings ?? {}), virtualList: true } });
+  });
+  await sleep(500);
+  await panel.getByText('页面 alpha').dragTo(panel.getByText('页面 gamma'), { targetPosition: { x: 10, y: 2 } });
+  await sleep(600);
+  order = await titles();
+  check(order.indexOf('页面 alpha') < order.indexOf('页面 gamma'), '虚拟滚动模式下原生拖拽排序生效：' + order.join(' / '));
   await panel.screenshot({ path: 'e2e/ui-final.png' });
 
   // 帮助页

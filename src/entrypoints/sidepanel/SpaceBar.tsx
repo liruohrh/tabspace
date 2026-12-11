@@ -1,3 +1,4 @@
+import { useDroppable } from '@dnd-kit/core';
 import { Plus } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { Space } from '../../core/model';
@@ -36,9 +37,13 @@ export function SpaceBar(p: Props) {
         {p.spaces.map((s, i) => {
           const cur = s.id === p.currentId;
           return (
+            <SpaceDrop key={s.id} id={s.id}>
+              {(dropRef, kitOver) => (
             <button
-              key={s.id}
-              ref={cur ? curRef : undefined}
+              ref={(el) => {
+                dropRef(el);
+                if (cur) curRef.current = el;
+              }}
               draggable
               onDragStart={(e) => startDrag(e, { type: 'space', id: s.id })}
               onDragEnd={endDrag}
@@ -71,13 +76,15 @@ export function SpaceBar(p: Props) {
               className={cn(
                 'flex h-9 shrink-0 items-center gap-1.5 rounded-lg transition-colors',
                 cur ? 'max-w-[55%] px-2.5 font-semibold' : 'w-9 justify-center opacity-70 hover:bg-zinc-200/70 hover:opacity-100 dark:hover:bg-zinc-800',
-                over === s.id && 'ring-2 ring-indigo-500',
+                (over === s.id || kitOver) && 'ring-2 ring-indigo-500',
               )}
               style={cur ? { background: s.color + '22', color: s.color } : undefined}
             >
               <SpaceIconView space={s} size={cur ? 18 : 20} />
               {cur && <span className="truncate text-[13px]">{s.name}</span>}
             </button>
+              )}
+            </SpaceDrop>
           );
         })}
         <button
@@ -92,3 +99,10 @@ export function SpaceBar(p: Props) {
     </div>
   );
 }
+
+/** 拖拽库模式下，Space 图标作为放置目标（id 为 s:<spaceId>，由列表统一处理放下） */
+function SpaceDrop({ id, children }: { id: string; children: (ref: (el: HTMLElement | null) => void, isOver: boolean) => ReactNode }) {
+  const { setNodeRef, isOver } = useDroppable({ id: 's:' + id });
+  return <>{children(setNodeRef, isOver)}</>;
+}
+
