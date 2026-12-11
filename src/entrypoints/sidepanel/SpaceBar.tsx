@@ -4,6 +4,7 @@ import { Plus } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { IconButton } from '@/components/app/icon-button';
 import { SpaceIconView } from '@/components/app/space-icon';
+import { SPACE_PULSE, pulse } from '@/components/motion/pulse';
 import { spring } from '@/components/motion/springs';
 import type { Space } from '@/core/model';
 import { t } from '@/i18n/zh';
@@ -36,6 +37,20 @@ export function SpaceBar(p: Props) {
   useEffect(() => {
     curRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [p.currentId]);
+
+  // 条目被放进某个 Space 时，那个 Space 的图标弹一下
+  const spacesRef = useRef(p.spaces);
+  spacesRef.current = p.spaces;
+  useEffect(() => {
+    const on = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail;
+      const el = scrollRef.current?.querySelector<HTMLElement>(`[data-space-id="${CSS.escape(id)}"]`);
+      const s = spacesRef.current.find((x) => x.id === id);
+      if (el && s) pulse(el, s.color);
+    };
+    window.addEventListener(SPACE_PULSE, on);
+    return () => window.removeEventListener(SPACE_PULSE, on);
+  }, []);
 
   /**
    * 放不下时用滚轮横向滚动：鼠标一般只有竖直滚轮，所以竖直滚动也拿来横向滚。
@@ -102,9 +117,10 @@ export function SpaceBar(p: Props) {
                   }}
                   aria-label={tip}
                   aria-current={cur || undefined}
+                  data-space-id={s.id}
                   data-tip={tip}
                   className={cn(
-                    'relative flex h-9 shrink-0 items-center justify-center rounded-lg outline-none transition-[opacity,background-color,transform] duration-150 focus-visible:ring-2 focus-visible:ring-ring/60 active:scale-95',
+                    'relative flex h-9 shrink-0 items-center justify-center rounded-lg outline-none transition-[opacity,background-color,scale] duration-150 focus-visible:ring-2 focus-visible:ring-ring/60 active:scale-95',
                     label ? 'max-w-[9rem] gap-1 px-2' : 'w-9',
                     !cur && 'opacity-60 hover:bg-muted hover:opacity-100',
                     (over === s.id || kitOver) && 'opacity-100 ring-2 ring-primary',

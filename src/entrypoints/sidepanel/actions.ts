@@ -7,6 +7,7 @@ import type { Entry, Group, Space } from '@/core/model';
 import type { Settings } from '@/core/settings';
 import { t } from '@/i18n/zh';
 import { iconOf } from '@/components/app/space-icon';
+import { pulseSpace } from '@/components/motion/pulse';
 import { ensureFirstAsk } from './firstAsk';
 import { TAB_MODE } from './hooks/useWindowContext';
 import type { SpaceData } from './hooks/useSpaceData';
@@ -75,7 +76,10 @@ export function usePanelActions({ settings, windowId, data, dialogs, openEditor,
   );
 
   const moveEntries = useCallback((ids: string[], groupId: string, before: string | null) => void guard(() => call('moveEntries', ids, groupId, before)), []);
-  const moveToSpace = useCallback((ids: string[], sid: string) => void guard(() => call('moveEntriesToSpace', ids, sid)), []);
+  const moveToSpace = useCallback((ids: string[], sid: string) => {
+    pulseSpace(sid);
+    void guard(() => call('moveEntriesToSpace', ids, sid));
+  }, []);
 
   /** 新建 / 编辑 Space（名称、图标、颜色） */
   const editSpace = useCallback(
