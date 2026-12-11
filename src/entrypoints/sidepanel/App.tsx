@@ -69,19 +69,8 @@ export function App() {
   // ---- 操作与菜单 ----
   const resetSearch = useCallback(() => setQuery(''), []);
   const actions = usePanelActions({ settings, windowId, data, dialogs, openEditor: setEditor, resetSearch });
-  const sel = useSelection(spaceId, actions.openEntry);
+  const sel = useSelection(spaceId, entries, actions.openEntry);
   const menu = usePointMenu();
-  const menus = usePanelMenus({
-    settings,
-    windowId,
-    activeTabId,
-    data,
-    actions,
-    dialogs,
-    targetsOf: sel.targetsOf,
-    openMenu: menu.open,
-    showRemoved: () => setView('removed'),
-  });
   /** 对条目的操作：点的条目在多选里时作用于整个选择，之后清空选择 */
   const onEntryAction = useCallback(
     (a: 'keep' | 'close' | 'remove', e: Entry) => {
@@ -90,6 +79,18 @@ export function App() {
     },
     [actions, sel],
   );
+  const menus = usePanelMenus({
+    settings,
+    windowId,
+    activeTabId,
+    data,
+    actions,
+    dialogs,
+    targetsOf: sel.targetsOf,
+    onEntryAction,
+    openMenu: menu.open,
+    showRemoved: () => setView('removed'),
+  });
   const focusSearch = useCallback(() => {
     setView('list');
     searchRef.current?.focus();

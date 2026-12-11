@@ -3,9 +3,9 @@ import type { Entry } from '@/core/model';
 
 /**
  * 条目多选：Ctrl/⌘ 点击切换单个，Shift 点击选中一段（从上次点的条目到这次），普通点击清空选择并打开。
- * 切换 Space 时清空选择。
+ * 切换 Space 时清空选择；已经不存在（被移除、移到别的 Space）的条目自动剔除。
  */
-export function useSelection(spaceId: string, open: (e: Entry) => void) {
+export function useSelection(spaceId: string, entries: Entry[], open: (e: Entry) => void) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [anchor, setAnchor] = useState<string | null>(null);
   const clear = useCallback(() => setSelected(new Set()), []);
@@ -13,6 +13,15 @@ export function useSelection(spaceId: string, open: (e: Entry) => void) {
   useEffect(() => {
     setSelected(new Set());
   }, [spaceId]);
+
+  useEffect(() => {
+    setSelected((s) => {
+      if (!s.size) return s;
+      const alive = new Set(entries.map((e) => e.id));
+      const next = new Set([...s].filter((id) => alive.has(id)));
+      return next.size === s.size ? s : next;
+    });
+  }, [entries]);
 
   const onEntryClick = useCallback(
     (ev: React.MouseEvent, e: Entry, visible: string[]) => {

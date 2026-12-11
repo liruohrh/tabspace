@@ -48,12 +48,14 @@ interface Deps {
   actions: PanelActions;
   dialogs: Dialogs;
   targetsOf(id: string): string[];
+  /** 对条目的留下 / 关闭 / 移除（作用于整个选择时会清空选择） */
+  onEntryAction(a: 'keep' | 'close' | 'remove', e: Entry): void;
   openMenu(at: MenuAnchor, items: MenuItem[]): void;
   showRemoved(): void;
 }
 
 /** 侧边栏各处的菜单内容（右键条目 / 分组 / Space，≡ 主菜单，多选条的「移到…」） */
-export function usePanelMenus({ settings, windowId, activeTabId, data, actions, dialogs, targetsOf, openMenu, showRemoved }: Deps) {
+export function usePanelMenus({ settings, windowId, activeTabId, data, actions, dialogs, targetsOf, onEntryAction, openMenu, showRemoved }: Deps) {
   const { spaces, spaceId, space, groups, rawGroups } = data;
   const globalDiscard = settings?.autoDiscard.enabled ? settings.autoDiscard.minutes : null;
 
@@ -121,7 +123,7 @@ export function usePanelMenus({ settings, windowId, activeTabId, data, actions, 
       const host = hostOf(e.url);
       openMenu(at(ev), [
         { label: t.open, onSelect: () => actions.openEntry(e) },
-        ...(temp ? [{ label: t.keep, icon: <Pin />, onSelect: () => actions.entryAction('keep', ids) }] : []),
+        ...(temp ? [{ label: t.keep, icon: <Pin />, onSelect: () => onEntryAction('keep', e) }] : []),
         SEP,
         ...moveItems(ids),
         SEP,
@@ -145,11 +147,11 @@ export function usePanelMenus({ settings, windowId, activeTabId, data, actions, 
         { label: t.resetToInitial, icon: <RotateCcw />, disabled: !e.initialUrl || e.initialUrl === e.url, onSelect: () => void guard(() => call('resetToInitial', e.id)) },
         { label: t.copyLink, icon: <Copy />, onSelect: () => void navigator.clipboard.writeText(e.url) },
         SEP,
-        ...(!temp && open ? [{ label: t.close, icon: <Power />, onSelect: () => actions.entryAction('close', ids) }] : []),
-        { label: t.remove, icon: <Trash2 />, danger: true, onSelect: () => actions.entryAction('remove', ids) },
+        ...(!temp && open ? [{ label: t.close, icon: <Power />, onSelect: () => onEntryAction('close', e) }] : []),
+        { label: t.remove, icon: <Trash2 />, danger: true, onSelect: () => onEntryAction('remove', e) },
       ]);
     },
-    [targetsOf, rawGroups, settings, moveItems, actions, activeTabId, discardMenu, globalDiscard, openMenu],
+    [targetsOf, onEntryAction, rawGroups, settings, moveItems, actions, activeTabId, discardMenu, globalDiscard, openMenu],
   );
 
   const groupMenu = useCallback(
