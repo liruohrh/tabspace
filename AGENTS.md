@@ -19,6 +19,7 @@ Chrome MV3 侧边栏插件，接管标签管理：条目是真身，Chrome 标�
 - 后台 service worker（`src/background/engine.ts`）是唯一写数据库的地方，所有 Chrome 事件和命令都经 `engine.run()` 串行执行。侧边栏、设置页等页面只读 Dexie（`liveQuery`），写操作通过 `call()`（`src/core/messages.ts`）发命令给后台；新命令要加进 `COMMANDS`。
 - 同一个 `sidepanel.html` 同时用作侧边栏，以及「固定标签页」模式下的标签（`?mode=tab`，见 `src/background/uiTab.ts`）。界面标签通过 Engine 的 `isExcludedUrl` 排除，不会成为条目。在标签页模式下，不要让界面里的操作把用户带离界面标签：例如 `switchSpace` 要传 `{ activate: false }`，只有点击条目才切换过去。
 - 侧边栏列表有两套实现：默认是 `SortableList.tsx`（全部渲染，dnd-kit 拖拽，有让位动画和键盘拖拽）；设置里打开「长列表虚拟滚动」后用 `EntryList.tsx` 的 `VirtualEntryList`（TanStack Virtual + 原生 HTML5 拖拽，因为屏幕外的行不存在，拖拽库没法用）。两者共用 `useRows` 和行组件。
+- 插件 id 由 `wxt.config.ts` 里 manifest 的 `key`（公钥）固定为 `gjboombobakhmigpniajjhepoeojbppp`，不要删改：id 变了，插件的数据和设置就对不上了。
 - 图标源文件是 `assets/icon.svg`，改完后运行 `pnpm icons` 生成 `public/icon/*.png`。WXT 的公共资源目录是项目根目录下的 `public/`，不是 `src/public/`。
 - 纯逻辑放在 `src/core/`，引擎逻辑用 `src/test/harness.ts` 里的 `FakeChrome` 测（事件异步派发，和真实 Chrome 一样）。
 
