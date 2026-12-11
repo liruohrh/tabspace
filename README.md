@@ -35,6 +35,18 @@ pnpm e2e:chromium  # 同上，但用 Playwright 缓存的 Chromium（会跳过�
 - 引擎测试（`src/background/engine.test.ts`）通过 `src/test/harness.ts` 里的 `FakeChrome` 模拟浏览器：事件异步派发，与真实 Chrome 一致。覆盖关闭/移除、留下、链接新开、Space 切换、多窗口、重启对应、自动回收与保活、重复检测、顺序同步、导入导出。
 - Playwright 自带的 Chromium 构建（1169 / 1234）只要调用 `chrome.tabs.discard` 就会崩溃（与本扩展无关，最小扩展、不经过 Playwright 也能复现），所以 `pnpm e2e:chromium` 会跳过休眠检查；正式版 Chrome 下休眠检查正常运行。
 
+## 发布
+
+推送 `v` 开头的标签会触发 [.github/workflows/release.yml](.github/workflows/release.yml)：安装依赖、`pnpm zip` 构建出 `.output/tabspace-<版本>-chrome.zip`，再把压缩包作为 GitHub Release 的附件发布，发行说明取自标签说明。
+
+```bash
+# 先改 package.json 的版本号并提交
+git tag -a v0.1.0 -m "v0.1.0：第一个版本" -m "其他改动"
+git push origin v0.1.0
+```
+
+标签名必须是 `v` + `package.json` 里的版本号，否则 workflow 会直接失败，不会发布错版本的包。
+
 ## 日志与调试
 
 侧边栏菜单 →「日志与调试」（或设置页 → 调试）：
