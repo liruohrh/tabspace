@@ -86,6 +86,27 @@ try {
       await sleep(150);
     }
 
+  // 网页浮层跟随主题：在扩展页面里加载浮层脚本（真实网页需要额外权限），由后台发消息打开
+  {
+    const host = await ctx.newPage();
+    await host.setViewportSize({ width: 900, height: 600 });
+    await host.goto(`chrome-extension://${extId}/help.html`);
+    await host.evaluate(() => new Promise((r) => document.head.appendChild(Object.assign(document.createElement('script'), { src: '/content-scripts/palette.js', onload: r }))));
+    for (const [theme, colorMode] of [['aurora', 'dark'], ['sunset', 'light']]) {
+      await panel.evaluate((p) => chrome.storage.sync.get('settings').then((r) => chrome.storage.sync.set({ settings: { ...r.settings, ...p } })), { theme, colorMode });
+      await sleep(300);
+      await sw.evaluate(() => chrome.runtime.sendMessage({ kind: 'toggle-palette' }).catch(() => {}));
+      await sleep(400);
+      await host.keyboard.type('b');
+      await sleep(500);
+      check(await host.evaluate(() => [...document.documentElement.children].some((e) => e.shadowRoot === null && e.tagName === 'DIV' && e.style.zIndex === '2147483647')), `浮层打开（${theme} / ${colorMode}）`);
+      await host.screenshot({ path: `e2e/themes/palette-${theme}-${colorMode}.png` });
+      await host.keyboard.press('Escape');
+      await sleep(200);
+    }
+    await host.close();
+  }
+
   // 重新打开页面不闪默认主题：渲染前就已经应用了缓存的主题
   await panel.evaluate(() => chrome.storage.sync.get('settings').then((r) => chrome.storage.sync.set({ settings: { ...r.settings, theme: 'graphite', colorMode: 'dark' } })));
   await sleep(400);
