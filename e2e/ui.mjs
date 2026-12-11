@@ -262,6 +262,40 @@ try {
   check(order.indexOf('页面 alpha') < order.indexOf('页面 gamma'), '虚拟滚动模式下原生拖拽排序生效：' + order.join(' / '));
   await panel.screenshot({ path: 'e2e/ui-final.png' });
 
+  // Space 栏放不下时能滚动：鼠标只有竖直滚轮，也要能横向滚；滚动时不要顺手切换 Space
+  await panel.evaluate(async () => {
+    const cmd = (name, args) => chrome.runtime.sendMessage({ kind: 'cmd', name, args });
+    for (const n of ['工作项目 A', '工作项目 B', '阅读收藏', '影音娱乐', '学习资料']) await cmd('createSpace', [n, '📁']);
+  });
+  await sleep(600);
+  const barBox = await panel.getByTestId('space-bar').boundingBox();
+  const barState = () =>
+    panel.evaluate(() => {
+      const el = document.querySelector('[data-testid="space-bar"]');
+      return { left: el.scrollLeft, overflow: el.scrollWidth > el.clientWidth, width: el.clientWidth };
+    });
+  const resetBar = () => panel.evaluate(() => (document.querySelector('[data-testid="space-bar"]').scrollLeft = 0));
+  // Space 栏里只有当前 Space 的按钮带内联样式
+  const currentSpace = () => panel.evaluate(() => document.querySelector('[data-testid="space-bar"] button[style]')?.title.split('（')[0] ?? '');
+  const bs = await barState();
+  check(bs.overflow, `Space 多到栏里放不下（可见 ${bs.width}px）`);
+  check((await currentSpace()) === '默认', 'Space 栏溢出时当前 Space 仍是「默认」');
+  await panel.mouse.move(barBox.x + barBox.width / 2, barBox.y + barBox.height / 2);
+  // 鼠标只有竖直滚轮
+  await panel.mouse.wheel(0, 240);
+  await sleep(400);
+  const bs2 = await barState();
+  check(bs2.left > 0, `竖直滚轮把 Space 栏横向滚动（0 → ${Math.round(bs2.left)}）`);
+  check((await currentSpace()) === '默认', '滚 Space 栏不会顺带切换 Space');
+  // 触控板左右滑
+  await resetBar();
+  await panel.mouse.wheel(120, 0);
+  await sleep(400);
+  const bs3 = await barState();
+  check(bs3.left > 0, `触控板左右滑也滚 Space 栏（0 → ${Math.round(bs3.left)}）`);
+  check((await currentSpace()) === '默认', '左右滑 Space 栏只滚动、不切换 Space');
+  await panel.screenshot({ path: 'e2e/ui-spacebar-scroll.png' });
+
   // 帮助页
   const help = await ctx.newPage();
   await help.goto(`chrome-extension://${extId}/help.html`);

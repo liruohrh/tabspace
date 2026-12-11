@@ -28,14 +28,34 @@ interface Props {
 export function SpaceBar(p: Props) {
   const [over, setOver] = useState<string | null>(null);
   const curRef = useRef<HTMLButtonElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   // 注意用块语句：新版 Chrome 的 scrollIntoView 返回 Promise，直接返回会被 React 当成清理函数而崩溃
   useEffect(() => {
     curRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [p.currentId]);
 
+  /**
+   * 放不下时用滚轮横向滚动：鼠标一般只有竖直滚轮，所以竖直滚动也拿来横向滚。
+   * 栏自己能滚时拦下这次滚动，别让外层「左右滑动切换 Space」同时把 Space 切走；
+   * 想切换时在下面的列表上滑就行。横向为主的手势浏览器自己会滚，这里只负责拦。
+   */
+  const onWheel = (e: React.WheelEvent) => {
+    const el = scrollRef.current;
+    if (!el || el.scrollWidth <= el.clientWidth) return;
+    e.stopPropagation();
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientWidth : 1;
+    el.scrollLeft += e.deltaY * unit;
+  };
+
   return (
     <div className="flex shrink-0 items-center gap-1 px-2 pt-2">
-      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+      <div
+        ref={scrollRef}
+        data-testid="space-bar"
+        onWheel={onWheel}
+        className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]"
+      >
         {p.spaces.map((s, i) => {
           const cur = s.id === p.currentId;
           const label = cur ? '' : labelOf(s.name, p.label ?? 'name');
