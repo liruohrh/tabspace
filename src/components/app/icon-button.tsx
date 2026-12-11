@@ -20,6 +20,8 @@ export function IconButton({
       aria-label={label}
       aria-pressed={active}
       data-tip={label}
+      // 空 title：不继承外层（例如条目行）的原生提示，免得和 TipLayer 的提示叠在一起
+      title=""
       className={cn('text-muted-foreground hover:text-foreground', active && 'text-primary hover:text-primary', className)}
       {...p}
     />
