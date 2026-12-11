@@ -65,6 +65,35 @@ try {
   await panel.screenshot({ path: 'e2e/ui-menu.png' });
   await panel.keyboard.press('Escape');
 
+  // 分组 / 临时区的右键菜单里没有「新建分组」
+  await panel.locator('button:has(span.italic)').first().click({ button: 'right' });
+  await sleep(200);
+  check(!(await panel.locator('[data-menu]').getByText('新建分组').isVisible()), '临时区右键菜单里没有「新建分组」');
+  check(await panel.locator('[data-menu]').getByText('全部移到默认分组').isVisible(), '临时区右键菜单有「全部移到默认分组」');
+  await panel.keyboard.press('Escape');
+  await sleep(200);
+
+  // 数量用图标 + 提示（悬停时让位给操作按钮，所以先把鼠标移开）
+  await panel.mouse.move(5, 630);
+  await sleep(200);
+  check(await panel.locator('span[title^="共 "]').first().isVisible(), '分组标题显示总数图标（悬停提示“共 N 个条目”）');
+  check(await panel.locator('span[title$="个正在运行"]').first().isVisible(), '分组标题显示运行中数量图标');
+
+  // 悬停临时区标题：操作按钮直接显示
+  await panel.locator('button:has(span.italic)').first().hover();
+  await sleep(200);
+  check(await panel.getByTitle('全部移入新分组…').isVisible(), '临时区标题上直接有「全部移入新分组」按钮');
+  check(!(await panel.getByTitle('更多').isVisible()), '分组标题上不再有「更多」按钮');
+  await panel.screenshot({ path: 'e2e/ui-group-hover.png' });
+
+  // 一键收起 / 展开
+  await panel.getByTitle('全部收起').click();
+  await sleep(400);
+  check(!(await panel.getByText('页面 alpha').isVisible()), '全部收起后条目被隐藏');
+  await panel.getByTitle('全部展开').click();
+  await sleep(400);
+  check(await panel.getByText('页面 alpha').isVisible(), '全部展开后条目重新显示');
+
   // 📌留下（hover 按钮）
   const row = panel.locator('div[title^="页面 beta"]');
   await row.hover();

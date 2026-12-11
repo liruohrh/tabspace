@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { computeMoves } from './order';
-import { isKeepAlive, matchKeepAliveRule, planReclaim, urlKey } from './policy';
+import { isKeepAlive, matchKeepAliveRule, planReclaim, sleepCountdowns, urlKey } from './policy';
 import { matchTabs } from './reconcile';
 import { searchEntries } from './search';
 import { DEFAULT_SETTINGS, normalizeSettings } from './settings';
@@ -141,5 +141,37 @@ describe('search', () => {
     expect(searchEntries(list, 'pull').map((h) => h.entry.id)).toEqual(['a']);
     expect(searchEntries(list, '设计').map((h) => h.entry.id)).toEqual(['c']);
     expect(searchEntries(list, 'docs exam').map((h) => h.entry.id)).toEqual(['c']);
+  });
+});
+
+describe('sleepCountdowns', () => {
+  const s = normalizeSettings({ autoDiscard: { enabled: true, minutes: 10 }, autoClose: { enabled: false, hours: 12 } });
+  const tab = { active: false, audible: false, discarded: false, pinned: false };
+  const now = 1_000_000_000;
+  const item = (id: string, idleMs: number, extra: Partial<typeof tab> = {}) => ({
+    entry: entry({ id, tabId: 1, url: 'https://x.com', lastActiveAt: now - idleMs }),
+    group: undefined,
+    space: undefined,
+    tab: { ...tab, ...extra },
+  });
+
+  it('到期后在下一次检查时休眠：倒计时指向那次检查', () => {
+    // 还差 5 秒到期，下一次检查在 20 秒后 → 20 秒后休眠
+    const m = sleepCountdowns([item('a', 10 * 60_000 - 5_000)], s, now, now + 20_000);
+    expect(m.get('a')).toBe(20_000);
+  });
+  it('到期时刻晚于下一次检查 → 要等再下一次', () => {
+    // 还差 25 秒到期，下一次检查在 10 秒后 → 70 秒后才休眠，不在 30 秒内
+    expect(sleepCountdowns([item('a', 10 * 60_000 - 25_000)], s, now, now + 10_000).has('a')).toBe(false);
+    // 下一次检查在 28 秒后 → 28 秒后休眠
+    expect(sleepCountdowns([item('a', 10 * 60_000 - 25_000)], s, now, now + 28_000).get('a')).toBe(28_000);
+  });
+  it('激活、保活、已休眠、非网页、关闭自动休眠时不倒计时', () => {
+    const idle = 10 * 60_000;
+    expect(sleepCountdowns([item('a', idle, { active: true })], s, now, now + 5_000).size).toBe(0);
+    expect(sleepCountdowns([item('a', idle, { audible: true })], s, now, now + 5_000).size).toBe(0);
+    expect(sleepCountdowns([{ ...item('a', idle), entry: entry({ id: 'a', tabId: 1, url: 'about:blank', lastActiveAt: now - idle }) }], s, now, now + 5_000).size).toBe(0);
+    expect(sleepCountdowns([item('a', idle)], { ...s, autoDiscard: { enabled: false, minutes: 10 } }, now, now + 5_000).size).toBe(0);
+    expect(sleepCountdowns([item('a', idle)], s, now, now + 5_000).get('a')).toBe(5_000);
   });
 });

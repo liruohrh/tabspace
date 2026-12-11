@@ -1,17 +1,17 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { BookOpen, Bug, Copy, PanelRight, Eye, EyeOff, FolderPlus, History, Link2, Menu as MenuIcon, Moon, Pencil, Pin, Plus, Power, RotateCcw, Search, Settings as Gear, Trash2, X, Zap } from 'lucide-react';
+import { BookOpen, Bug, ChevronsDownUp, ChevronsUpDown, FolderInput, PanelRight, Pencil as PencilIcon, Copy, Eye, EyeOff, FolderPlus, History, Link2, Menu as MenuIcon, Moon, Pencil, Pin, Plus, Power, RotateCcw, Search, Settings as Gear, Trash2, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { db } from '../../core/db';
 import { call } from '../../core/messages';
 import type { Entry, Group, Space } from '../../core/model';
 import { NO_TAB } from '../../core/model';
 import { byOrder, sortGroups } from '../../core/order';
-import { canDiscard, hostOf } from '../../core/policy';
+import { canDiscard, hostOf, sleepCountdowns } from '../../core/policy';
 import { type Settings, loadSettings, onSettingsChanged, saveSettings } from '../../core/settings';
 import { t } from '../../i18n/zh';
 import { type Toast, Toasts, useDialogs } from '../../ui/dialogs';
 import { Button, IconBtn, Menu, type MenuItem, cn } from '../../ui/primitives';
-import { EntryList, type EntryListHandle } from './EntryList';
+import { EntryList, type EntryListHandle, type GroupAction } from './EntryList';
 import { ensureFirstAsk } from './firstAsk';
 import { RemovedView } from './RemovedView';
 import { SearchResults } from './SearchResults';
@@ -107,6 +107,37 @@ export function App() {
       const ids = (await db.groups.filter((g) => g.kind === 'temp').toArray()).map((g) => g.id);
       return db.entries.where('groupId').anyOf(ids).count();
     }, []) ?? 0;
+
+  const anyExpanded = rawGroups.some((g) => !g.collapsed);
+
+  // ---- 即将休眠的倒计时 ----
+  // 后台每分钟检查一次（闹钟 reclaim），所以标签“到期”后要等到下一次检查才真正休眠。
+  // 这里读取闹钟的下一次触发时间，算出每个标签实际被休眠的时刻；判断规则复用后台的 explainReclaim。
+  const [now, setNow] = useState(() => Date.now());
+  const [nextTick, setNextTick] = useState<number | null>(null);
+  useEffect(() => {
+    const readAlarm = () => chrome.alarms.get('reclaim').then((a) => setNextTick(a?.scheduledTime ?? null));
+    void readAlarm();
+    let n = 0;
+    const timer = setInterval(() => {
+      setNow(Date.now());
+      if (++n % 5 === 0) void readAlarm();
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const sleepSoon = useMemo(() => {
+    if (!settings || nextTick === null) return new Map<string, number>();
+    const groupById = new Map(rawGroups.map((g) => [g.id, g]));
+    const items = entries
+      .filter((e) => e.tabId !== NO_TAB && !e.discarded)
+      .map((e) => ({
+        entry: e,
+        group: groupById.get(e.groupId),
+        space,
+        tab: { active: e.tabId === activeTabId, audible: e.audible, discarded: e.discarded, pinned: false },
+      }));
+    return sleepCountdowns(items, settings, now, nextTick);
+  }, [entries, rawGroups, space, settings, activeTabId, now, nextTick]);
 
   // 选择集中已不存在的条目自动剔除；切换 Space 清空选择
   useEffect(() => {
@@ -314,28 +345,73 @@ export function App() {
     [selected, rawGroups, settings, moveItems, openEntry, onEntryAction, guard, activeTabId],
   );
 
+  /** 分组 / 临时区上的所有操作（标题上的图标按钮和右键菜单共用） */
+  const groupAction = useCallback(
+    async (a: GroupAction, g: Group) => {
+      if (windowId === null) return;
+      const undoToast = (removed: string[]) =>
+        removed.length && toast({ text: t.removedN(removed.length), actions: [{ label: t.undo, onClick: () => void call('restoreRemoved', removed) }] });
+      switch (a) {
+        case 'toggle':
+          return void call('updateGroup', g.id, { collapsed: !g.collapsed });
+        case 'open':
+          return guard(() => call('openGroup', g.id, windowId));
+        case 'close':
+          return guard(() => call('closeGroup', g.id));
+        case 'newtab':
+          return guard(() => call('newTab', windowId, g.id));
+        case 'keepAlive':
+          return guard(() => call('setKeepAlive', 'group', [g.id], !g.keepAlive));
+        case 'rename': {
+          const r = await dialogs.form(t.rename, [{ key: 'name', label: t.newGroupName, initial: g.name, maxLength: 60 }]);
+          if (r?.name.trim()) await guard(() => call('updateGroup', g.id, { name: r.name.trim() }));
+          return;
+        }
+        case 'delete':
+          if (await dialogs.confirm(t.deleteGroupConfirm(g.name), true)) await guard(() => call('deleteGroup', g.id));
+          return;
+        case 'clearTemp':
+          return guard(async () => undoToast(await call('clearTemp', g.spaceId)));
+        case 'tempToDefault': {
+          const def = rawGroups.find((x) => x.spaceId === g.spaceId && x.kind === 'default');
+          if (def) await guard(() => call('moveAllEntries', g.id, { groupId: def.id }));
+          return;
+        }
+        case 'tempToNewGroup': {
+          const r = await dialogs.form(t.tempToNewGroup, [{ key: 'name', label: t.newGroupName, maxLength: 60 }]);
+          if (r?.name.trim()) await guard(() => call('moveAllEntries', g.id, { newGroupName: r.name.trim() }));
+          return;
+        }
+      }
+    },
+    [windowId, toast, guard, dialogs, rawGroups],
+  );
+
   const groupMenu = useCallback(
     (ev: React.MouseEvent, g: Group) => {
-      const items: MenuItem[] = [];
-      if (g.kind === 'normal') items.push({ label: t.rename, onSelect: async () => {
-        const r = await dialogs.form(t.rename, [{ key: 'name', label: t.newGroupName, initial: g.name, maxLength: 60 }]);
-        if (r?.name.trim()) await guard(() => call('updateGroup', g.id, { name: r.name.trim() }));
-      } });
-      if (windowId !== null) items.push({ label: t.newTabInGroup, icon: <Plus size={13} />, onSelect: () => void guard(() => call('newTab', windowId, g.id)) });
-      if (g.kind !== 'temp' && windowId !== null) items.push({ label: t.openGroup, onSelect: () => void guard(() => call('openGroup', g.id, windowId)) });
-      if (g.kind === 'temp') items.push({ label: t.clearTemp, danger: true, onSelect: () => void guard(async () => {
-        const removed = await call('clearTemp', spaceId);
-        if (removed.length) toast({ text: t.removedN(removed.length), actions: [{ label: t.undo, onClick: () => void call('restoreRemoved', removed) }] });
-      }) });
-      else items.push({ label: t.closeGroup, onSelect: () => void guard(() => call('closeGroup', g.id)) });
-      items.push({ label: t.keepAlive, icon: <Zap size={13} />, checked: g.keepAlive, onSelect: () => void guard(() => call('setKeepAlive', 'group', [g.id], !g.keepAlive)) });
-      items.push({ label: t.newGroup, icon: <FolderPlus size={13} />, onSelect: createGroup });
-      if (g.kind === 'normal') items.push({ separator: true, label: '' }, { label: t.delete, danger: true, onSelect: async () => {
-        if (await dialogs.confirm(t.deleteGroupConfirm(g.name), true)) await guard(() => call('deleteGroup', g.id));
-      } });
+      const run = (a: GroupAction) => () => void groupAction(a, g);
+      const temp = g.kind === 'temp';
+      const items: MenuItem[] = [
+        { label: t.newTabInGroup, icon: <Plus size={13} />, onSelect: run('newtab') },
+        ...(temp
+          ? [
+              { label: t.tempToDefault, icon: <FolderInput size={13} />, onSelect: run('tempToDefault') },
+              { label: t.tempToNewGroup, icon: <FolderPlus size={13} />, onSelect: run('tempToNewGroup') },
+            ]
+          : [
+              { label: t.openGroup, onSelect: run('open') },
+              { label: t.closeGroup, icon: <Power size={13} />, onSelect: run('close') },
+            ]),
+        { label: t.keepAlive, icon: <Zap size={13} />, checked: g.keepAlive, onSelect: run('keepAlive') },
+        ...(g.kind === 'normal' ? [{ label: t.rename, icon: <PencilIcon size={13} />, onSelect: run('rename') }] : []),
+        { separator: true, label: '' },
+        ...(temp ? [{ label: t.clearTemp, icon: <Trash2 size={13} />, danger: true, onSelect: run('clearTemp') }] : []),
+        ...(g.kind === 'normal' ? [{ label: t.deleteGroup, icon: <Trash2 size={13} />, danger: true, onSelect: run('delete') }] : []),
+      ];
+      while (items.at(-1)?.separator) items.pop();
       setMenu({ x: ev.clientX, y: ev.clientY, items });
     },
-    [dialogs, guard, windowId, spaceId, toast, createGroup],
+    [groupAction],
   );
 
   const spaceMenu = useCallback(
@@ -492,6 +568,13 @@ export function App() {
             </button>
           )}
         </div>
+        <IconBtn
+          title={anyExpanded ? t.collapseAll : t.expandAll}
+          onClick={() => void call('setGroupsCollapsed', spaceId, anyExpanded)}
+          className="h-7 w-7"
+        >
+          {anyExpanded ? <ChevronsDownUp size={15} /> : <ChevronsUpDown size={15} />}
+        </IconBtn>
         <IconBtn title={onlyOpen ? t.showAll : t.onlyOpen} onClick={() => setOnlyOpen((v) => !v)} className={cn('h-7 w-7', onlyOpen && 'text-indigo-600 dark:text-indigo-400')}>
           {onlyOpen ? <EyeOff size={15} /> : <Eye size={15} />}
         </IconBtn>
@@ -564,16 +647,12 @@ export function App() {
           selected={selected}
           spaceKeepAlive={space.keepAlive}
           tempTotal={spaces.length > 1 ? tempTotal : undefined}
+          sleepSoon={sleepSoon}
           onEntryClick={onEntryClick}
           onEntryMenu={entryMenu}
           onGroupMenu={groupMenu}
           onAction={onEntryAction}
-          onGroupAction={(a, g) => {
-            if (a === 'toggle') void call('updateGroup', g.id, { collapsed: !g.collapsed });
-            if (a === 'open') void guard(() => call('openGroup', g.id, windowId));
-            if (a === 'close') void guard(() => call('closeGroup', g.id));
-            if (a === 'newtab') void guard(() => call('newTab', windowId, g.id));
-          }}
+          onGroupAction={(a, g) => void groupAction(a, g)}
           onDropEntries={(ids, gid, before) => {
             void guard(() => call('moveEntries', ids, gid, before));
             setSelected(new Set());

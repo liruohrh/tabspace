@@ -170,3 +170,23 @@ export function planReclaim(items: ReclaimInput[], s: Settings, now: number): Re
   }
   return plan;
 }
+
+/**
+ * 即将被自动休眠的标签：entryId → 剩余毫秒（只返回 windowMs 以内的）。
+ * 后台每 60 秒检查一次（nextTick 是下一次检查的时间），标签到期后要等到下一次检查才真正休眠，
+ * 所以实际休眠时刻 = 到期之后的第一个检查时刻。
+ */
+export function sleepCountdowns(items: ReclaimInput[], s: Settings, now: number, nextTick: number, windowMs = 30_000, periodMs = 60_000) {
+  const out = new Map<string, number>();
+  if (!s.autoDiscard.enabled) return out;
+  let tick = nextTick;
+  while (tick < now - 1000) tick += periodMs; // 闹钟时间可能刚过、还没刷新
+  for (const x of explainReclaim(items, s, now)) {
+    if (x.discardInMs === null || (x.action !== 'discard' && x.reason !== 'waiting')) continue;
+    const eligibleAt = now + x.discardInMs;
+    const dueAt = eligibleAt <= tick ? tick : tick + Math.ceil((eligibleAt - tick) / periodMs) * periodMs;
+    const left = dueAt - now;
+    if (left <= windowMs) out.set(x.entryId, Math.max(0, left));
+  }
+  return out;
+}

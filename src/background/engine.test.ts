@@ -453,3 +453,28 @@ describe('tabspace 自己的界面标签', () => {
     expect(urls).toEqual(['https://a.com']);
   });
 });
+
+describe('临时区一键整理', () => {
+  it('全部移到默认分组 / 移入新分组；一键收起展开', async () => {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'https://a.com', { active: true });
+    const h = await installed({ chrome: fake });
+    await h.cmd(() => h.engine.boot('install'));
+    await h.fake.userOpen(1, 'https://t1.com');
+    await h.fake.userOpen(1, 'https://t2.com');
+    await h.settle();
+    const t1 = (await h.entryByUrl('https://t1.com'))!;
+    const sid = t1.spaceId;
+    const temp = await h.groupOf(sid, 'temp');
+    const def = await h.groupOf(sid, 'default');
+    const gid = await h.cmd(() => h.engine.moveAllEntries(temp.id, { newGroupName: '整理' }));
+    const moved = (await h.entries()).filter((e) => e.url.startsWith('https://t'));
+    expect(moved.every((e) => e.groupId === gid)).toBe(true);
+    expect((await h.db.groups.get(gid!))!.name).toBe('整理');
+    expect(moved.map((e) => e.url).sort((a, b) => (a < b ? -1 : 1))).toEqual(['https://t1.com', 'https://t2.com']);
+    await h.cmd(() => h.engine.moveAllEntries(gid!, { groupId: def.id }));
+    expect((await h.entries()).filter((e) => e.groupId === def.id)).toHaveLength(3);
+    await h.cmd(() => h.engine.setGroupsCollapsed(sid, true));
+    expect((await h.db.groups.where('spaceId').equals(sid).toArray()).every((g) => g.collapsed)).toBe(true);
+  });
+});

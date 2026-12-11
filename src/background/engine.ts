@@ -1034,6 +1034,25 @@ export class Engine {
     ws.forEach((w) => this.requestOrderSync(w));
   }
 
+  /**
+   * 把一个分组（通常是临时区）里的全部条目移到另一个分组；
+   * target 为 { newGroupName } 时先新建分组。返回目标分组 id。
+   */
+  async moveAllEntries(fromGroupId: string, target: { groupId: string } | { newGroupName: string }) {
+    const from = await this.db.groups.get(fromGroupId);
+    if (!from) return null;
+    const toId = 'groupId' in target ? target.groupId : await this.createGroup(from.spaceId, target.newGroupName);
+    const ids = (await this.db.entries.where('groupId').equals(fromGroupId).toArray()).sort(byOrder).map((e) => e.id);
+    if (ids.length) await this.moveEntries(ids, toId, null);
+    return toId;
+  }
+
+  /** 一键展开 / 收起某个 Space 的所有分组 */
+  async setGroupsCollapsed(spaceId: string, collapsed: boolean) {
+    const groups = await this.db.groups.where('spaceId').equals(spaceId).toArray();
+    await this.db.groups.bulkUpdate(groups.map((g) => ({ key: g.id, changes: { collapsed } })));
+  }
+
   /** 以休眠方式打开整组（不激活） */
   async openGroup(groupId: string, windowId: number) {
     const entries = (await this.db.entries.where('groupId').equals(groupId).toArray()).sort(byOrder).filter((e) => !isOpen(e));

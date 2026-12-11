@@ -1,5 +1,6 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { ChevronDown, ChevronRight, Ellipsis, Moon, Pin, Play, Plus, Power, Trash2, Volume2, X, Zap } from 'lucide-react';
+import { ChevronDown, ChevronRight, FolderInput, FolderPlus, Layers, List, Moon, Pencil, Pin, Play, Plus, Power, Trash2, Volume2, X, Zap } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { forwardRef, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import type { Entry, Group } from '../../core/model';
 import { NO_TAB } from '../../core/model';
@@ -9,9 +10,21 @@ import { Favicon, IconBtn, cn } from '../../ui/primitives';
 import { type DropPos, dropPos, endDrag, getDrag, startDrag } from './dnd';
 
 export type Row =
-  | { kind: 'group'; key: string; group: Group; count: number; openCount: number }
+  | { kind: 'group'; key: string; group: Group; count: number; openCount: number; sleepCount: number }
   | { kind: 'entry'; key: string; entry: Entry; group: Group }
   | { kind: 'empty'; key: string; group: Group };
+
+export type GroupAction =
+  | 'toggle'
+  | 'open'
+  | 'close'
+  | 'newtab'
+  | 'keepAlive'
+  | 'rename'
+  | 'delete'
+  | 'clearTemp'
+  | 'tempToDefault'
+  | 'tempToNewGroup';
 
 export interface EntryListHandle {
   scrollToEntry(id: string): void;
@@ -27,11 +40,13 @@ interface Props {
   spaceKeepAlive: boolean;
   /** 所有 Space 的临时条目总数（只有多个 Space 时传入） */
   tempTotal?: number;
+  /** 即将（30 秒内）被自动休眠的条目 → 剩余毫秒 */
+  sleepSoon: Map<string, number>;
   onEntryClick(e: React.MouseEvent, entry: Entry, visibleEntryIds: string[]): void;
   onEntryMenu(e: React.MouseEvent, entry: Entry): void;
   onGroupMenu(e: React.MouseEvent, group: Group): void;
   onAction(action: 'keep' | 'close' | 'remove', entry: Entry): void;
-  onGroupAction(action: 'toggle' | 'open' | 'close' | 'newtab', group: Group): void;
+  onGroupAction(action: GroupAction, group: Group): void;
   onDropEntries(ids: string[], groupId: string, beforeEntryId: string | null): void;
   onDropGroup(groupId: string, beforeGroupId: string | null): void;
 }
@@ -56,7 +71,8 @@ export const EntryList = forwardRef<EntryListHandle, Props>(function EntryList(p
       const open = all.filter((e) => e.tabId !== NO_TAB);
       // 只看已打开时隐藏空的普通分组
       if (p.onlyOpen && !open.length && g.kind === 'normal') continue;
-      out.push({ kind: 'group', key: 'g:' + g.id, group: g, count: all.length, openCount: open.length });
+      const sleepCount = open.filter((e) => e.discarded).length;
+      out.push({ kind: 'group', key: 'g:' + g.id, group: g, count: all.length, openCount: open.length - sleepCount, sleepCount });
       if (g.collapsed) continue;
       const shown = p.onlyOpen ? open : all;
       if (!shown.length) out.push({ kind: 'empty', key: 'x:' + g.id, group: g });
@@ -167,9 +183,32 @@ export const EntryList = forwardRef<EntryListHandle, Props>(function EntryList(p
 
 type Common = { style: React.CSSProperties; onDragOver: (e: React.DragEvent) => void; onDrop: (e: React.DragEvent) => void };
 
+/** 数量：图标 + 数字，悬停显示说明 */
+function Count({ icon, n, tip, className }: { icon: ReactNode; n: number; tip: string; className?: string }) {
+  return (
+    <span title={tip} className={cn('inline-flex items-center gap-0.5 font-normal tabular-nums', className)}>
+      {icon}
+      {n}
+    </span>
+  );
+}
+
 function GroupRow({ row, p, common, cls }: { row: Extract<Row, { kind: 'group' }>; p: Props; common: Common; cls: string }) {
   const g = row.group;
   const name = g.kind === 'temp' ? t.temp : g.kind === 'default' ? t.default : g.name;
+  const closed = row.count - row.openCount - row.sleepCount;
+  // 标题上直接放常用操作（图标 + 提示），不再收进「更多」；完整操作在右键菜单里
+  const actions: { a: GroupAction; tip: string; icon: ReactNode; show: boolean; danger?: boolean; on?: boolean }[] = [
+    { a: 'newtab', tip: t.newTabInGroup, icon: <Plus size={14} />, show: true },
+    { a: 'tempToDefault', tip: t.tempToDefault, icon: <FolderInput size={13} />, show: g.kind === 'temp' && row.count > 0 },
+    { a: 'tempToNewGroup', tip: t.tempToNewGroup, icon: <FolderPlus size={13} />, show: g.kind === 'temp' && row.count > 0 },
+    { a: 'open', tip: t.openGroup, icon: <Play size={13} />, show: g.kind !== 'temp' && closed > 0 },
+    { a: 'close', tip: t.closeGroup, icon: <Power size={13} />, show: g.kind !== 'temp' && row.openCount + row.sleepCount > 0 },
+    { a: 'keepAlive', tip: g.keepAlive ? t.keepAliveOff : t.keepAliveGroup, icon: <Zap size={13} />, show: true, on: g.keepAlive },
+    { a: 'rename', tip: t.rename, icon: <Pencil size={12} />, show: g.kind === 'normal' },
+    { a: 'clearTemp', tip: t.clearTemp, icon: <Trash2 size={13} />, show: g.kind === 'temp' && row.count > 0, danger: true },
+    { a: 'delete', tip: t.deleteGroup, icon: <Trash2 size={13} />, show: g.kind === 'normal', danger: true },
+  ];
   return (
     <div
       {...common}
@@ -182,38 +221,66 @@ function GroupRow({ row, p, common, cls }: { row: Extract<Row, { kind: 'group' }
       }}
       className={cn('group/g flex select-none items-center gap-1 rounded-md pr-1 pt-1.5 text-xs font-semibold text-zinc-500 dark:text-zinc-400', cls)}
     >
-      <button className="flex min-w-0 flex-1 items-center gap-1 rounded px-0.5 py-0.5 hover:text-zinc-900 dark:hover:text-zinc-100" onClick={() => p.onGroupAction('toggle', g)}>
-        {g.collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+      <button className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-0.5 py-0.5 outline-none hover:text-zinc-900 focus-visible:ring-1 focus-visible:ring-indigo-400 dark:hover:text-zinc-100" onClick={() => p.onGroupAction('toggle', g)}>
+        {g.collapsed ? <ChevronRight size={14} className="shrink-0" /> : <ChevronDown size={14} className="shrink-0" />}
         {g.color && <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: colorOf(g.color) }} />}
         <span className={cn('truncate', g.kind === 'temp' && 'italic')}>{name}</span>
-        <span className="shrink-0 font-normal text-zinc-400">
-          {row.count}
-          {row.openCount > 0 && ` · 开 ${row.openCount}`}
+        {g.keepAlive && <Zap size={12} className="shrink-0 text-amber-500" />}
+        <span className="flex shrink-0 items-center gap-1.5 text-zinc-400 group-hover/g:hidden">
+          <Count icon={<List size={11} />} n={row.count} tip={t.countTotal(row.count)} />
+          {row.openCount > 0 && (
+            <Count icon={<span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />} n={row.openCount} tip={t.countRunning(row.openCount)} />
+          )}
+          {row.sleepCount > 0 && <Count icon={<Moon size={10} />} n={row.sleepCount} tip={t.countSleeping(row.sleepCount)} />}
           {g.kind === 'temp' && p.tempTotal !== undefined && p.tempTotal !== row.count && (
-            <span title="所有 Space 的临时区共有多少条目"> · 全部 {p.tempTotal}</span>
+            <Count icon={<Layers size={11} />} n={p.tempTotal} tip={t.countTempAll(p.tempTotal)} />
           )}
         </span>
-        {g.keepAlive && <Zap size={12} className="shrink-0 text-amber-500" />}
       </button>
       <div className="hidden items-center group-hover/g:flex">
-        <IconBtn title={t.newTabInGroup} onClick={() => p.onGroupAction('newtab', g)}>
-          <Plus size={14} />
-        </IconBtn>
-        {g.kind !== 'temp' && row.openCount < row.count && (
-          <IconBtn title={t.openGroup} onClick={() => p.onGroupAction('open', g)}>
-            <Play size={13} />
-          </IconBtn>
-        )}
-        {row.openCount > 0 && (
-          <IconBtn title={g.kind === 'temp' ? t.clearTemp : t.closeGroup} onClick={() => p.onGroupAction('close', g)}>
-            <Power size={13} />
-          </IconBtn>
-        )}
-        <IconBtn title={t.menu} onClick={(e) => p.onGroupMenu(e, g)}>
-          <Ellipsis size={14} />
-        </IconBtn>
+        {actions
+          .filter((x) => x.show)
+          .slice(0, 8)
+          .map((x) => (
+            <IconBtn
+              key={x.a}
+              title={x.tip}
+              onClick={() => p.onGroupAction(x.a, g)}
+              className={cn(x.danger && 'hover:text-red-600', x.on && 'text-amber-500')}
+            >
+              {x.icon}
+            </IconBtn>
+          ))}
       </div>
     </div>
+  );
+}
+
+/** 即将休眠的倒计时：圆环随剩余秒数收缩 */
+function SleepCountdown({ ms }: { ms: number }) {
+  const sec = Math.max(0, Math.ceil(ms / 1000));
+  const frac = Math.max(0, Math.min(1, ms / 30000));
+  const C = 2 * Math.PI * 6;
+  return (
+    <span title={t.sleepIn(sec)} className="inline-flex items-center gap-0.5 text-[10px] font-medium tabular-nums text-indigo-500">
+      <svg width="14" height="14" viewBox="0 0 16 16" className={cn(sec <= 5 && 'animate-pulse')}>
+        <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeOpacity=".2" strokeWidth="2" />
+        <circle
+          cx="8"
+          cy="8"
+          r="6"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeDasharray={C}
+          strokeDashoffset={C * (1 - frac)}
+          strokeLinecap="round"
+          transform="rotate(-90 8 8)"
+          style={{ transition: 'stroke-dashoffset 1s linear' }}
+        />
+      </svg>
+      {sec}s
+    </span>
   );
 }
 
@@ -236,6 +303,7 @@ function EntryRow({
   const otherWindow = open && e.windowId !== p.windowId;
   const sel = p.selected.has(e.id);
   const temp = row.group.kind === 'temp';
+  const soon = p.sleepSoon.get(e.id);
   return (
     <div
       {...common}
@@ -272,6 +340,7 @@ function EntryRow({
         {e.title || e.url}
       </span>
       <span className="flex shrink-0 items-center gap-0.5 group-hover/e:hidden">
+        {soon !== undefined && <SleepCountdown ms={soon} />}
         {e.audible && <Volume2 size={12} className="text-zinc-400" />}
         {e.keepAlive && <Zap size={12} className="text-amber-500" />}
         {e.discarded && <Moon size={11} className="text-zinc-400" aria-label={t.sleeping} />}
