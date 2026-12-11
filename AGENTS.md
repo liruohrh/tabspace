@@ -1,0 +1,40 @@
+# tabspace
+
+Chrome MV3 侧边栏插件，接管标签管理：条目是真身，Chrome 标签只是条目的“打开状态”；关闭 ≠ 移除；层级是 Space > 分组 > 条目，每个 Space 有临时区和默认分组。
+用户文档在 [docs/使用指南.md](docs/使用指南.md)，开发说明在 [README.md](README.md)。
+
+# 规范
+
+- 提交信息照 [CONVENTIONS.md](CONVENTIONS.md) 写。
+- **提交不带 agent 署名**：提交信息、PR 描述里都不加 `Co-Authored-By`、“Generated with …” 之类的行。
+- 只有在被要求时才提交。提交前确认这次要提交哪些文件，提交多件事时拆成多个提交。
+- 提交前跑 `pnpm run check`（类型检查 + 单元测试）。改到界面、后台事件流或调试桥时，还要跑 `pnpm e2e`。
+- 回复用简体中文；命令、报错原文、代码标识符保持原样。
+- 有分歧的行为不写死，做成设置项。其中「首次询问型」设置没有默认值（`undefined`），第一次遇到时在侧边栏询问；设置可以导入导出，已经有值就不再询问。见 `src/core/settings.ts`。
+- 界面文案放在 `src/i18n/zh.ts`。
+- 做事的经验、踩过的坑写进本文件或 README，不要只记在 agent 自己的记忆里。
+
+# 结构
+
+- 后台 service worker（`src/background/engine.ts`）是唯一写数据库的地方，所有 Chrome 事件和命令都经 `engine.run()` 串行执行。侧边栏、设置页等页面只读 Dexie（`liveQuery`），写操作通过 `call()`（`src/core/messages.ts`）发命令给后台；新命令要加进 `COMMANDS`。
+- 纯逻辑放在 `src/core/`，引擎逻辑用 `src/test/harness.ts` 里的 `FakeChrome` 测（事件异步派发，和真实 Chrome 一样）。
+
+# 调试
+
+- 日志与调试页：侧边栏 ≡ →「日志与调试」。里面能看到每个标签离自动休眠还有多久、为什么不被回收，以及全部日志；还可以打开调试模式。
+- 要查看或操作用户正在用的插件，用调试桥：
+  1. 运行 `pnpm bridge serve`；
+  2. 用户在日志页打开「本地调试桥」，把令牌写进 `.bridge-token`；
+  3. 用 `pnpm bridge <方法> [JSON]` 调用，方法有 `state`、`tabs`、`logs`、`reclaimStatus`、`settings.get`/`settings.set`、`reload`，以及 `COMMANDS` 里的所有命令。
+- 重新构建后，用 `pnpm bridge reload` 重新加载插件（前提是插件是从 `.output/chrome-mv3` 加载的）。
+
+# 踩过的坑
+
+- Chrome 137+ 的正式版不支持 `--load-extension`：`pnpm dev` 不会自动启动浏览器（`webExt.disabled`），需要在 `chrome://extensions` 手动加载 `.output/chrome-mv3-dev`。e2e 用的是 Playwright 缓存的 Chromium（`~/.cache/ms-playwright/chromium-*`）。
+- Playwright 自带的 Chromium 一调用 `chrome.tabs.discard` 就崩溃（不经过 Playwright 也一样），所以 e2e 默认跳过休眠检查（`E2E_DISCARD=1` 才开启）。在正式版 Chrome 里休眠是正常的。
+- 不要对 about:、chrome:// 页面调用 `tabs.discard`，用 `canDiscard()` 过滤。
+- 新版 Chrome 的 `scrollIntoView()` 返回 Promise。`useEffect(() => el.scrollIntoView())` 会把这个 Promise 当成清理函数返回，导致 React 崩溃、页面白屏。effect 一律用块语句写。
+- 监听 window 按键的组件不要依赖每次渲染都会变的回调（例如 `useEffect(..., [onClose])`）。真实按键事件在两个监听器之间会清空一次微任务队列：父组件在这时重渲染，就会把监听器卸掉，导致 Esc 失效。改用 `useLatest` 持有回调。
+- 插件自己关闭标签时，要先解绑条目再调用 `tabs.remove`。这样随后的 `onRemoved` 找不到条目，就不会被当成「插件外关闭」处理。
+- 扩展重新加载后 `storage.session` 会被清空，看起来像浏览器刚启动。`boot()` 会检查绑定的 tabId 是否还有效，再决定按哪种情况处理。
+- WXT 会因为运行时注册的内容脚本自动加上 `host_permissions: <all_urls>`，在 `wxt.config.ts` 的 `build:manifestGenerated` 钩子里把它删掉了，不要恢复。
