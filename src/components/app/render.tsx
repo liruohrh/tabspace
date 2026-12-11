@@ -1,0 +1,30 @@
+import { MotionConfig } from 'motion/react';
+import { type ReactNode, StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { Toaster } from '@/components/ui/sonner';
+import { bootTheme } from '@/theme';
+import { DialogHost } from './dialogs';
+import { TipLayer } from './tip-layer';
+
+/**
+ * 各页面的入口：先同步应用缓存的主题（避免闪烁），再挂上公共的 Provider：
+ * 动效配置（尊重系统的“减少动态效果”）、对话框服务、悬停提示、toast。
+ */
+export function renderPage(node: ReactNode, { scroll = false, toaster }: { scroll?: boolean; toaster?: Parameters<typeof Toaster>[0] } = {}) {
+  bootTheme();
+  if (scroll) {
+    document.documentElement.style.overflow = 'auto';
+    document.body.style.overflow = 'auto';
+  }
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <MotionConfig reducedMotion="user">
+        <DialogHost>
+          {node}
+          <TipLayer />
+          <Toaster {...toaster} />
+        </DialogHost>
+      </MotionConfig>
+    </StrictMode>,
+  );
+}

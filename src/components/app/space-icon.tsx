@@ -10,9 +10,9 @@ import {
   Users, Utensils, Video, Wallet, Wine, Wrench, Zap,
   type LucideIcon,
 } from 'lucide-react';
-import { PALETTE, spaceIconOf } from '../core/autoStyle';
-import type { Space, SpaceIcon } from '../core/model';
-import { cn } from './primitives';
+import { PALETTE, spaceIconOf } from '@/core/autoStyle';
+import type { Space, SpaceIcon } from '@/core/model';
+import { cn } from '@/lib/utils';
 
 /** 内置 SVG 图标库（lucide），按用途排列 */
 export const LUCIDE_ICONS: Record<string, LucideIcon> = {

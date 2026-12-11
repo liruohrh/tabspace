@@ -1,10 +1,14 @@
 import { DragOverlay, type DragEndEvent, type DragStartEvent, useDndMonitor } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { forwardRef, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import type { Entry } from '../../core/model';
-import { Favicon } from '../../ui/primitives';
-import { EmptyRow, type EntryListHandle, type EntryListProps, EntryRow, GroupRow, type Row, type RowProps, useRows } from './EntryList';
+import { motion } from 'motion/react';
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { Favicon } from '@/components/app/favicon';
+import { spring } from '@/components/motion/springs';
+import type { Entry } from '@/core/model';
+import { t } from '@/i18n/zh';
+import { ROW_H, type EntryListHandle, type EntryListProps, type Row, useRows } from './model';
+import { EmptyRow, EntryRow, GroupRow, RowEnterContext, type RowProps } from './rows';
 
 /**
  * 不用虚拟滚动的列表（默认）：所有行都渲染，拖拽用 dnd-kit——拖动时其他行平滑让位，也支持键盘拖拽。
@@ -15,6 +19,12 @@ export const SortableEntryList = forwardRef<EntryListHandle, EntryListProps>(fun
   const { rows, byGroup, visibleEntryIds } = useRows(p);
   const keys = useMemo(() => rows.map((r) => r.key), [rows]);
   const [active, setActive] = useState<{ row: Row; count: number } | null>(null);
+  // 首屏的行不做进场动画，之后新出现的行（新标签、展开分组）才做
+  const enter = useRef({ current: false }).current;
+  useEffect(() => {
+    const timer = setTimeout(() => (enter.current = true), 400);
+    return () => clearTimeout(timer);
+  }, [enter]);
 
   useImperativeHandle(ref, () => ({
     scrollToEntry(id) {
@@ -86,30 +96,49 @@ export const SortableEntryList = forwardRef<EntryListHandle, EntryListProps>(fun
   useDndMonitor({ onDragStart: onStart, onDragEnd: onEnd, onDragCancel: () => setActive(null) });
 
   return (
-    <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
-      <SortableContext items={keys} strategy={verticalListSortingStrategy}>
-        {rows.map((row) => (
-          <SortableRow key={row.key} row={row} p={p} visibleEntryIds={visibleEntryIds} />
-        ))}
-      </SortableContext>
-      <DragOverlay dropAnimation={null}>
-        {active && (
-          <div className="flex items-center gap-2 rounded-md bg-white px-2 py-1 text-[13px] shadow-lg ring-1 ring-indigo-300 dark:bg-zinc-800">
-            {active.row.kind === 'entry' ? (
-              <>
-                <Favicon url={active.row.entry.url} />
-                <span className="truncate">{active.row.entry.title || active.row.entry.url}</span>
-                {active.count > 1 && <span className="rounded-full bg-indigo-600 px-1.5 text-[11px] text-white">{active.count}</span>}
-              </>
-            ) : active.row.kind === 'group' ? (
-              <span className="font-semibold">{active.row.group.name}</span>
-            ) : null}
-          </div>
-        )}
-      </DragOverlay>
-    </div>
+    <RowEnterContext.Provider value={enter}>
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
+        <SortableContext items={keys} strategy={verticalListSortingStrategy}>
+          {rows.map((row) => (
+            <SortableRow key={row.key} row={row} p={p} visibleEntryIds={visibleEntryIds} />
+          ))}
+        </SortableContext>
+        <DragOverlay dropAnimation={null}>{active && <DragGhost row={active.row} count={active.count} />}</DragOverlay>
+      </div>
+    </RowEnterContext.Provider>
   );
 });
+
+/** 拖动中跟着指针的“卡片”：抬起时轻微放大、倾斜，多选时右上角显示数量 */
+function DragGhost({ row, count }: { row: Row; count: number }) {
+  return (
+    <motion.div
+      initial={{ scale: 1, rotate: 0 }}
+      animate={{ scale: 1.03, rotate: -1.2 }}
+      transition={spring.snappy}
+      className="relative flex items-center gap-2 rounded-lg border bg-popover px-2 py-1 text-[13px] text-popover-foreground shadow-float ring-1 ring-primary/30"
+    >
+      {row.kind === 'entry' ? (
+        <>
+          <Favicon url={row.entry.url} />
+          <span className="truncate">{row.entry.title || row.entry.url}</span>
+          {count > 1 && (
+            <motion.span
+              initial={{ scale: 0 }}
+              animate={{ scale: 1 }}
+              transition={spring.snappy}
+              className="absolute -top-2 -right-2 flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-[11px] font-semibold text-primary-foreground shadow-soft"
+            >
+              {count}
+            </motion.span>
+          )}
+        </>
+      ) : row.kind === 'group' ? (
+        <span className="font-semibold">{row.group.kind === 'normal' ? row.group.name : t.default}</span>
+      ) : null}
+    </motion.div>
+  );
+}
 
 function SortableRow({ row, p, visibleEntryIds }: { row: Row; p: EntryListProps; visibleEntryIds: string[] }) {
   // 只有条目和普通分组能拖；临时区、默认分组的标题和空分组占位只能作为放置目标
@@ -120,13 +149,12 @@ function SortableRow({ row, p, visibleEntryIds }: { row: Row; p: EntryListProps;
   });
   const rowProps: RowProps = {
     ref: setNodeRef,
-    style: { transform: CSS.Translate.toString(transform), transition, opacity: isDragging ? 0.35 : undefined },
+    style: { transform: CSS.Translate.toString(transform), transition, opacity: isDragging ? 0.3 : undefined, minHeight: row.kind === 'group' ? undefined : ROW_H[row.kind] },
     ...(canDrag ? { ...attributes, ...listeners } : {}),
     ...({ 'data-row': row.key } as RowProps),
   };
-  const cls = isOver && row.kind !== 'entry' ? 'bg-indigo-100 dark:bg-indigo-950/60' : undefined;
+  const cls = isOver && row.kind !== 'entry' ? 'bg-drop' : undefined;
   if (row.kind === 'group') return <GroupRow row={row} p={p} rowProps={rowProps} cls={cls} />;
-  if (row.kind === 'empty') return <EmptyRow rowProps={{ ...rowProps, style: { ...rowProps.style, minHeight: 24 } }} cls={cls} />;
-  return <EntryRow row={row} p={p} rowProps={{ ...rowProps, style: { ...rowProps.style, minHeight: 28 } }} visibleEntryIds={visibleEntryIds} />;
+  if (row.kind === 'empty') return <EmptyRow rowProps={rowProps} cls={cls} />;
+  return <EntryRow row={row} p={p} rowProps={rowProps} visibleEntryIds={visibleEntryIds} />;
 }
-

@@ -72,9 +72,9 @@ try {
   await uiPage.bringToFront();
   await sleep(500);
   const activeTitle = () => sw.evaluate((w) => chrome.tabs.query({ active: true, windowId: w }).then(([t]) => t.title), ui[0].windowId);
-  await uiPage.locator('button[title^="个人"]').click();
+  await uiPage.locator('button[aria-label^="个人"]').click();
   await sleep(600);
-  await uiPage.locator('button[title^="默认"]').click();
+  await uiPage.locator('button[aria-label^="默认"]').click();
   await sleep(600);
   check((await activeTitle()) === 'tabspace', '在固定标签页里切换 Space 后仍停留在界面标签');
 

@@ -4,6 +4,17 @@
     "jsx": "react-jsx",
     "strict": true,
     "noUncheckedIndexedAccess": false,
-    "types": ["chrome", "vitest/globals"]
+    "types": [
+      "chrome",
+      "vitest/globals"
+    ],
+    "paths": {
+      "@/*": [
+        "./src/*"
+      ],
+      "~/*": [
+        "./src/*"
+      ]
+    }
   }
 }

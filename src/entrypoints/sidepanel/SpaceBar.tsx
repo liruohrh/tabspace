@@ -1,11 +1,14 @@
 import { useDroppable } from '@dnd-kit/core';
+import { motion } from 'motion/react';
 import { Plus } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import type { Space } from '../../core/model';
-import { t } from '../../i18n/zh';
-import { cn } from '../../ui/primitives';
-import { SpaceIconView } from '../../ui/spaceIcons';
-import { endDrag, getDrag, startDrag } from './dnd';
+import { IconButton } from '@/components/app/icon-button';
+import { SpaceIconView } from '@/components/app/space-icon';
+import { spring } from '@/components/motion/springs';
+import type { Space } from '@/core/model';
+import { t } from '@/i18n/zh';
+import { cn } from '@/lib/utils';
+import { endDrag, getDrag, startDrag } from './list/dnd';
 
 interface Props {
   spaces: Space[];
@@ -18,11 +21,11 @@ interface Props {
   onReorder(spaceId: string, beforeId: string | null): void;
   /** 非当前 Space 显示什么（当前 Space 只显示图标，名字在下面的标题行） */
   label?: 'name' | 'none' | 'initial';
-  right?: ReactNode;
 }
 
 /**
  * 顶部 Space 栏：当前 Space 只显示图标（名字在下面的标题行）；其余按设置显示「图标 + 名字」「图标 + 首字」或只有图标。
+ * 当前 Space 的同色底块是共享元素（layoutId），切换时从旧位置滑到新位置。
  * 点击切换；把条目拖到图标上可移到该 Space；图标之间可拖拽排序；双击当前 Space 编辑。
  */
 export function SpaceBar(p: Props) {
@@ -50,77 +53,86 @@ export function SpaceBar(p: Props) {
 
   return (
     <div className="flex shrink-0 items-center gap-1 px-2 pt-2">
-      <div
+      <motion.div
+        layoutScroll
         ref={scrollRef}
         data-testid="space-bar"
         onWheel={onWheel}
-        className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]"
+        className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
       >
         {p.spaces.map((s, i) => {
           const cur = s.id === p.currentId;
           const label = cur ? '' : labelOf(s.name, p.label ?? 'name');
+          const tip = `${s.name}${i < 9 ? `（Alt+${i + 1}）` : ''}${cur ? '，双击编辑' : ''}`;
           return (
             <SpaceDrop key={s.id} id={s.id}>
               {(dropRef, kitOver) => (
-            <button
-              ref={(el) => {
-                dropRef(el);
-                if (cur) curRef.current = el;
-              }}
-              draggable
-              onDragStart={(e) => startDrag(e, { type: 'space', id: s.id })}
-              onDragEnd={endDrag}
-              onDragOver={(e) => {
-                const d = getDrag();
-                if (!d || (d.type === 'space' && d.id === s.id) || d.type === 'group') return;
-                e.preventDefault();
-                setOver(s.id);
-              }}
-              onDragLeave={() => setOver(null)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setOver(null);
-                const d = getDrag();
-                endDrag();
-                if (d?.type === 'entries') p.onDropEntries(d.ids, s.id);
-                else if (d?.type === 'space' && d.id !== s.id) {
-                  // 往右拖：放到目标之后；往左拖：放到目标之前
-                  const from = p.spaces.findIndex((x) => x.id === d.id);
-                  p.onReorder(d.id, from < i ? (p.spaces[i + 1]?.id ?? null) : s.id);
-                }
-              }}
-              onClick={() => (cur ? undefined : p.onSwitch(s.id))}
-              onDoubleClick={() => cur && p.onEdit(s)}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                p.onMenu(e, s);
-              }}
-              title={`${s.name}${i < 9 ? `（Alt+${i + 1}）` : ''}${cur ? '，双击编辑' : ''}`}
-              className={cn(
-                'flex h-9 shrink-0 items-center justify-center rounded-lg transition-colors',
-                label ? 'max-w-[9rem] gap-1 px-2' : 'w-9',
-                cur ? '' : 'opacity-60 hover:bg-zinc-200/70 hover:opacity-100 dark:hover:bg-zinc-800',
-                (over === s.id || kitOver) && 'ring-2 ring-indigo-500',
-              )}
-              // 当前 Space：同色淡底 + 底部色条
-              style={cur ? { background: s.color + '26', boxShadow: `inset 0 -2px 0 0 ${s.color}` } : undefined}
-            >
-              <SpaceIconView space={s} size={label ? 18 : 20} />
-              {label && <span className="truncate text-xs font-medium">{label}</span>}
-            </button>
+                <button
+                  ref={(el) => {
+                    dropRef(el);
+                    if (cur) curRef.current = el;
+                  }}
+                  draggable
+                  onDragStart={(e) => startDrag(e, { type: 'space', id: s.id })}
+                  onDragEnd={endDrag}
+                  onDragOver={(e) => {
+                    const d = getDrag();
+                    if (!d || (d.type === 'space' && d.id === s.id) || d.type === 'group') return;
+                    e.preventDefault();
+                    setOver(s.id);
+                  }}
+                  onDragLeave={() => setOver(null)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setOver(null);
+                    const d = getDrag();
+                    endDrag();
+                    if (d?.type === 'entries') p.onDropEntries(d.ids, s.id);
+                    else if (d?.type === 'space' && d.id !== s.id) {
+                      // 往右拖：放到目标之后；往左拖：放到目标之前
+                      const from = p.spaces.findIndex((x) => x.id === d.id);
+                      p.onReorder(d.id, from < i ? (p.spaces[i + 1]?.id ?? null) : s.id);
+                    }
+                  }}
+                  onClick={() => (cur ? undefined : p.onSwitch(s.id))}
+                  onDoubleClick={() => cur && p.onEdit(s)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    p.onMenu(e, s);
+                  }}
+                  aria-label={tip}
+                  aria-current={cur || undefined}
+                  data-tip={tip}
+                  className={cn(
+                    'relative flex h-9 shrink-0 items-center justify-center rounded-lg outline-none transition-[opacity,background-color,transform] duration-150 focus-visible:ring-2 focus-visible:ring-ring/60 active:scale-95',
+                    label ? 'max-w-[9rem] gap-1 px-2' : 'w-9',
+                    !cur && 'opacity-60 hover:bg-muted hover:opacity-100',
+                    (over === s.id || kitOver) && 'opacity-100 ring-2 ring-primary',
+                  )}
+                >
+                  {cur && (
+                    // 当前 Space：同色淡底 + 底部色条，切换时滑过去
+                    <motion.span
+                      layoutId="space-pill"
+                      transition={spring.snappy}
+                      className="absolute inset-0 rounded-lg"
+                      initial={false}
+                      animate={{ backgroundColor: s.color + '29', boxShadow: `inset 0 -2px 0 0 ${s.color}` }}
+                    />
+                  )}
+                  <span className="relative flex items-center gap-1">
+                    <SpaceIconView space={s} size={label ? 18 : 20} />
+                    {label && <span className="truncate text-xs font-medium">{label}</span>}
+                  </span>
+                </button>
               )}
             </SpaceDrop>
           );
         })}
-        <button
-          onClick={p.onCreate}
-          title={t.newSpace}
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-700 dark:hover:bg-zinc-800"
-        >
-          <Plus size={17} />
-        </button>
-      </div>
-      {p.right}
+        <IconButton label={t.newSpace} size="icon" onClick={p.onCreate} className="size-9 shrink-0 rounded-lg">
+          <Plus className="size-4" />
+        </IconButton>
+      </motion.div>
     </div>
   );
 }
@@ -136,4 +148,3 @@ function SpaceDrop({ id, children }: { id: string; children: (ref: (el: HTMLElem
   const { setNodeRef, isOver } = useDroppable({ id: 's:' + id });
   return <>{children(setNodeRef, isOver)}</>;
 }
-

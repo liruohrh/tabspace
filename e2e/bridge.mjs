@@ -92,7 +92,7 @@ try {
   await logsPage.reload();
   await sleep(1200);
   await logsPage.screenshot({ path: 'e2e/logs-status.png' });
-  await logsPage.getByRole('button', { name: /^日志（/ }).click();
+  await logsPage.getByRole('tab', { name: /日志（/ }).click();
   await sleep(500);
   await logsPage.screenshot({ path: 'e2e/logs-list.png' });
   check(await logsPage.getByText('回收检查：').first().isVisible(), '日志页显示日志');

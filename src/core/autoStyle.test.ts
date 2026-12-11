@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EMOJI_GROUPS, LUCIDE_ICONS } from '../ui/spaceIcons';
+import { EMOJI_GROUPS, LUCIDE_ICONS } from '../components/app/space-icon';
 import { GROUP_DEFAULTS, PALETTE, SPACE_DEFAULTS, iconsForName, pickColor, pickIcon, searchIcons } from './autoStyle';
 import { EMOJI_KEYWORDS, LUCIDE_KEYWORDS } from './iconKeywords';
 import type { SpaceIcon } from './model';

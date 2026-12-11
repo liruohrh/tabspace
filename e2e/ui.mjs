@@ -42,6 +42,14 @@ try {
 
   check(await panel.getByText('页面 alpha').isVisible(), '列表显示已打开的页面');
 
+  // 后台可能正在弹「首次询问」（链接新开的标签放哪）：对话框是模态的，先关掉再操作列表
+  await sleep(300);
+  if (await panel.getByRole('dialog').isVisible()) {
+    console.log('  （关掉首次询问：' + (await panel.getByRole('dialog').getByRole('heading').innerText()) + '）');
+    await panel.keyboard.press('Escape');
+    await sleep(300);
+  }
+
   // 搜索
   await panel.getByPlaceholder('搜索所有条目…').fill('gam');
   await sleep(300);
@@ -64,7 +72,7 @@ try {
   check(dm === 15, '右键「休眠时间 → 15 分钟」保存到条目');
   await panel.mouse.move(5, 630);
   await sleep(200);
-  check(await panel.locator('span[title="单独设置的休眠时间：15 分钟"]').isVisible(), '条目上显示单独休眠时间的图标');
+  check(await panel.locator('[data-tip="单独设置的休眠时间：15 分钟"]').isVisible(), '条目上显示单独休眠时间的图标');
   await panel.keyboard.press('Escape');
 
   // 分组 / 临时区的右键菜单里没有「新建分组」
@@ -78,26 +86,26 @@ try {
   // 数量用图标 + 提示（悬停时让位给操作按钮，所以先把鼠标移开）
   await panel.mouse.move(5, 630);
   await sleep(200);
-  check(await panel.locator('span[title^="共 "]').first().isVisible(), '分组标题显示总数图标（悬停提示“共 N 个条目”）');
-  check(await panel.locator('span[title$="个正在运行"]').first().isVisible(), '分组标题显示运行中数量图标');
+  check(await panel.locator('[data-tip^="共 "]').first().isVisible(), '分组标题显示总数图标（悬停提示“共 N 个条目”）');
+  check(await panel.locator('[data-tip$="个正在运行"]').first().isVisible(), '分组标题显示运行中数量图标');
 
   // 悬停临时区标题：操作按钮直接显示
   await panel.locator('button:has(span.italic)').first().hover();
   await sleep(200);
-  check(await panel.getByTitle('全部移入新分组…').isVisible(), '临时区标题上直接有「全部移入新分组」按钮');
-  check(!(await panel.getByTitle('更多').isVisible()), '分组标题上不再有「更多」按钮');
+  check(await panel.getByRole('button', { name: '全部移入新分组…' }).isVisible(), '临时区标题上直接有「全部移入新分组」按钮');
+  check(!(await panel.getByRole('button', { name: '更多', exact: true }).isVisible()), '分组标题上不再有「更多」按钮');
   await panel.screenshot({ path: 'e2e/ui-group-hover.png' });
 
   // 一键收起 / 展开
-  await panel.getByTitle('全部收起').click();
+  await panel.getByRole('button', { name: '全部收起' }).click();
   await sleep(400);
   check(!(await panel.getByText('页面 alpha').isVisible()), '全部收起后条目被隐藏');
-  await panel.getByTitle('全部展开').click();
+  await panel.getByRole('button', { name: '全部展开' }).click();
   await sleep(400);
   check(await panel.getByText('页面 alpha').isVisible(), '全部展开后条目重新显示');
 
   // 新建分组：名称 + 图标 + 颜色
-  await panel.getByTitle('菜单').click();
+  await panel.getByRole('button', { name: '菜单', exact: true }).click();
   await panel.locator('[data-menu]').getByText('新建分组').click();
   await panel.getByLabel('名称', { exact: true }).fill('读书');
   // 图标搜索
@@ -117,7 +125,7 @@ try {
   // 📌留下（hover 按钮）
   const row = panel.locator('div[title^="页面 beta"]');
   await row.hover();
-  await row.getByTitle('留下').click();
+  await row.getByRole('button', { name: '留下' }).click();
   await sleep(400);
   const kind = await panel.evaluate(async () => {
     const r = await chrome.runtime.sendMessage({ kind: 'cmd', name: 'exportData', args: [] });
@@ -127,29 +135,29 @@ try {
   check(kind === 'default', '点 📌 后 beta 进入默认分组');
 
   // 只有一个 Space 时不显示 Space 栏
-  check(!(await panel.getByTitle('新建 Space').isVisible()), '只有一个 Space 时隐藏 Space 栏');
+  check(!(await panel.getByRole('button', { name: '新建 Space' }).isVisible()), '只有一个 Space 时隐藏 Space 栏');
 
   // ＋ 新标签页 → 进临时区
   const before = (await panel.evaluate(() => chrome.tabs.query({}))).length;
   check(!(await panel.getByRole('button', { name: '新标签页' }).isVisible()), '列表里不再有单独一行的「＋ 新标签页」');
   await panel.locator('button:has(span.italic)').first().hover();
-  await panel.locator('[title="在此分组新开标签页"]').first().click();
+  await panel.locator('[aria-label="在此分组新开标签页"]').first().click();
   await sleep(500);
   check((await panel.evaluate(() => chrome.tabs.query({}))).length === before + 1, '临时区标题上的 ＋ 打开了一个新标签');
   // 标题行统计（本 Space；悬停提示里有全部 Space 的合计）
   await panel.mouse.move(5, 630);
-  check(await panel.locator('span[title^="本 Space 共 "]').isVisible(), 'Space 标题行显示总条目数');
-  check(await panel.locator('span[title*="个正在运行（全部 Space"]').isVisible(), 'Space 标题行显示运行中数量');
-  check(await panel.locator('span[title*="个休眠中（全部 Space"]').isVisible(), 'Space 标题行显示休眠中数量');
+  check(await panel.locator('[data-tip^="本 Space 共 "]').isVisible(), 'Space 标题行显示总条目数');
+  check(await panel.locator('[data-tip*="个正在运行（全部 Space"]').isVisible(), 'Space 标题行显示运行中数量');
+  check(await panel.locator('[data-tip*="个休眠中（全部 Space"]').isVisible(), 'Space 标题行显示休眠中数量');
 
   // 新建 Space（≡ 菜单 → 新建 Space → 图标编辑器），并切换：首次询问弹窗
-  await panel.getByTitle('菜单').click();
+  await panel.getByRole('button', { name: '菜单', exact: true }).click();
   await panel.getByText('新建 Space').click();
   // 预填的图标和已有 Space（默认 🏠）不同
   const preset = (await panel.getByTestId('icon-preview').innerText()).trim();
   check(preset && preset !== '🏠', `新建 Space 预填的图标（${preset}）和已有 Space 的 🏠 不同`);
   await panel.getByLabel('名称', { exact: true }).fill('个人');
-  await panel.getByRole('button', { name: '图标' }).click();
+  await panel.getByRole('tab', { name: '图标' }).click();
   await panel.getByTitle('Gamepad2').click();
   await panel.getByRole('button', { name: '#ec4899' }).click();
   await panel.screenshot({ path: 'e2e/ui-space-editor.png' });
@@ -168,14 +176,14 @@ try {
   await panel.screenshot({ path: 'e2e/ui-top.png' });
 
   // 再切回：不再询问
-  await panel.locator('button[title^="默认"]').click();
+  await panel.locator('button[aria-label^="默认"]').click();
   await sleep(500);
   check(!(await panel.getByText('切换 Space 时，当前 Space 已打开的标签怎么处理？').isVisible()), '第二次切换不再询问');
 
   // Space 栏：非当前 Space 默认显示「图标 + 名字」，当前 Space 只显示图标
   // 只看名字标签（emoji 图标本身也是文字，不能直接取整个按钮的文字）
   const barText = async (name) => {
-    const label = panel.locator(`button[title^="${name}"]`).first().locator('span.truncate');
+    const label = panel.locator(`button[aria-label^="${name}"]`).first().locator('span.truncate');
     return (await label.count()) ? (await label.innerText()).trim() : '';
   };
   check((await barText('个人')) === '个人', 'Space 栏默认显示图标 + 名字');
@@ -233,7 +241,7 @@ try {
   // 拖到顶部 Space 图标上 → 移到那个 Space
   {
     const src = await panel.getByText('页面 beta').boundingBox();
-    const dst = await panel.locator('button[title^="个人"]').boundingBox();
+    const dst = await panel.locator('button[aria-label^="个人"]').boundingBox();
     await panel.mouse.move(src.x + 10, src.y + src.height / 2);
     await panel.mouse.down();
     await panel.mouse.move(src.x + 10, src.y + src.height / 2 - 8, { steps: 4 });
@@ -275,8 +283,8 @@ try {
       return { left: el.scrollLeft, overflow: el.scrollWidth > el.clientWidth, width: el.clientWidth };
     });
   const resetBar = () => panel.evaluate(() => (document.querySelector('[data-testid="space-bar"]').scrollLeft = 0));
-  // Space 栏里只有当前 Space 的按钮带内联样式
-  const currentSpace = () => panel.evaluate(() => document.querySelector('[data-testid="space-bar"] button[style]')?.title.split('（')[0] ?? '');
+  // Space 栏里当前 Space 的按钮带 aria-current
+  const currentSpace = () => panel.evaluate(() => document.querySelector('[data-testid="space-bar"] button[aria-current="true"]')?.getAttribute('aria-label').split('（')[0] ?? '');
   const bs = await barState();
   check(bs.overflow, `Space 多到栏里放不下（可见 ${bs.width}px）`);
   check((await currentSpace()) === '默认', 'Space 栏溢出时当前 Space 仍是「默认」');

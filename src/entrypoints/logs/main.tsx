@@ -1,15 +1,5 @@
-import { StrictMode } from 'react';
-import { createRoot } from 'react-dom/client';
-import '../../ui/style.css';
-import { DialogHost } from '../../ui/dialogs';
+import '@/styles/globals.css';
+import { renderPage } from '@/components/app/render';
 import { Logs } from './Logs';
 
-document.documentElement.style.overflow = 'auto';
-document.body.style.overflow = 'auto';
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <DialogHost>
-      <Logs />
-    </DialogHost>
-  </StrictMode>,
-);
+renderPage(<Logs />, { scroll: true });

@@ -1,0 +1,263 @@
+import {
+  AlarmClock,
+  BookOpen,
+  Bug,
+  Copy,
+  FolderInput,
+  FolderPlus,
+  History,
+  Link2,
+  Moon,
+  Monitor,
+  Palette,
+  PanelRight,
+  Pencil,
+  Pin,
+  Plus,
+  Power,
+  RotateCcw,
+  Settings as Gear,
+  Sun,
+  Trash2,
+  Zap,
+} from 'lucide-react';
+import { useCallback } from 'react';
+import type { Dialogs } from '@/components/app/dialogs';
+import type { MenuAnchor, MenuItem } from '@/components/app/point-menu';
+import { SpaceIconView } from '@/components/app/space-icon';
+import { call } from '@/core/messages';
+import type { Entry, Group, Space } from '@/core/model';
+import { NO_TAB } from '@/core/model';
+import { canDiscard, hostOf } from '@/core/policy';
+import { type Settings, saveSettings } from '@/core/settings';
+import { t } from '@/i18n/zh';
+import { THEMES, changeTheme } from '@/theme';
+import { type PanelActions, guard } from './actions';
+import type { SpaceData } from './hooks/useSpaceData';
+import { TAB_MODE } from './hooks/useWindowContext';
+import type { GroupAction } from './list/model';
+
+const SEP: MenuItem = { separator: true, label: '' };
+const at = (ev: React.MouseEvent): MenuAnchor => ({ x: ev.clientX, y: ev.clientY });
+
+interface Deps {
+  settings: Settings | null;
+  windowId: number | null;
+  activeTabId: number;
+  data: SpaceData;
+  actions: PanelActions;
+  dialogs: Dialogs;
+  targetsOf(id: string): string[];
+  openMenu(at: MenuAnchor, items: MenuItem[]): void;
+  showRemoved(): void;
+}
+
+/** 侧边栏各处的菜单内容（右键条目 / 分组 / Space，≡ 主菜单，多选条的「移到…」） */
+export function usePanelMenus({ settings, windowId, activeTabId, data, actions, dialogs, targetsOf, openMenu, showRemoved }: Deps) {
+  const { spaces, spaceId, space, groups, rawGroups } = data;
+  const globalDiscard = settings?.autoDiscard.enabled ? settings.autoDiscard.minutes : null;
+
+  /** 「移到分组 ▸」「移到 Space ▸」 */
+  const moveItems = useCallback(
+    (ids: string[]): MenuItem[] => [
+      {
+        label: t.moveToGroup,
+        icon: <FolderInput />,
+        submenu: groups
+          .filter((g) => g.kind !== 'temp')
+          .map((g) => ({ label: g.kind === 'default' ? t.default : g.name, onSelect: () => actions.moveEntries(ids, g.id, null) })),
+      },
+      ...(spaces.length > 1
+        ? [
+            {
+              label: t.moveToSpace,
+              icon: <PanelRight />,
+              // 放进目标 Space 的默认分组；临时条目进它的临时区
+              submenu: spaces
+                .filter((s) => s.id !== spaceId)
+                .map((s) => ({ label: s.name, icon: <SpaceIconView space={s} size={14} />, onSelect: () => actions.moveToSpace(ids, s.id) })),
+            },
+          ]
+        : []),
+    ],
+    [groups, spaces, spaceId, actions],
+  );
+
+  /** 「休眠时间 ▸」：跟随上一级 / 常用时长 / 自定义 */
+  const discardMenu = useCallback(
+    (kind: 'entry' | 'group', ids: string[], current: number | null | undefined, inherited: number | null): MenuItem => {
+      const fmt = (m: number | null) => (m === null ? t.discardNever : t.discardMinutes(m));
+      const set = (m: number | null) => () => void guard(() => call('setDiscardMinutes', kind, ids, m));
+      const presets = [5, 15, 30, 60, 120];
+      const custom = current != null && !presets.includes(current);
+      return {
+        label: t.discardTime,
+        icon: <AlarmClock />,
+        submenu: [
+          { label: t.discardFollow(fmt(inherited)), checked: current == null, onSelect: set(null) },
+          SEP,
+          ...presets.map((m) => ({ label: t.discardMinutes(m), checked: current === m, onSelect: set(m) })),
+          {
+            label: custom ? `${t.discardCustom}（${t.discardMinutes(current)}）` : t.discardCustom,
+            checked: custom,
+            onSelect: async () => {
+              const r = await dialogs.form(t.discardTime, [{ key: 'm', label: t.discardCustomLabel, initial: String(current ?? inherited ?? 30), maxLength: 5 }]);
+              const m = Number(r?.m);
+              if (r && Number.isFinite(m) && m >= 1) await guard(() => call('setDiscardMinutes', kind, ids, Math.round(m)));
+            },
+          },
+        ],
+      };
+    },
+    [dialogs],
+  );
+
+  const entryMenu = useCallback(
+    (ev: React.MouseEvent, e: Entry) => {
+      const ids = targetsOf(e.id);
+      const group = rawGroups.find((g) => g.id === e.groupId);
+      const temp = group?.kind === 'temp';
+      const open = e.tabId !== NO_TAB;
+      const host = hostOf(e.url);
+      openMenu(at(ev), [
+        { label: t.open, onSelect: () => actions.openEntry(e) },
+        ...(temp ? [{ label: t.keep, icon: <Pin />, onSelect: () => actions.entryAction('keep', ids) }] : []),
+        SEP,
+        ...moveItems(ids),
+        SEP,
+        { label: t.keepAlive, icon: <Zap />, checked: e.keepAlive, onSelect: () => void guard(() => call('setKeepAlive', 'entry', ids, !e.keepAlive)) },
+        discardMenu('entry', ids, e.discardMinutes, group?.discardMinutes ?? globalDiscard),
+        ...(host && settings
+          ? [
+              {
+                label: `${t.keepAliveDomain}（${host}）`,
+                checked: settings.keepAliveRules.includes(host),
+                onSelect: () =>
+                  void saveSettings({
+                    keepAliveRules: settings.keepAliveRules.includes(host) ? settings.keepAliveRules.filter((r) => r !== host) : [...settings.keepAliveRules, host],
+                  }),
+              },
+            ]
+          : []),
+        ...(open && !e.discarded && e.tabId !== activeTabId && canDiscard(e.url)
+          ? [{ label: t.discardNow, icon: <Moon />, onSelect: () => void guard(() => call('discardEntries', ids)) }]
+          : []),
+        { label: t.resetToInitial, icon: <RotateCcw />, disabled: !e.initialUrl || e.initialUrl === e.url, onSelect: () => void guard(() => call('resetToInitial', e.id)) },
+        { label: t.copyLink, icon: <Copy />, onSelect: () => void navigator.clipboard.writeText(e.url) },
+        SEP,
+        ...(!temp && open ? [{ label: t.close, icon: <Power />, onSelect: () => actions.entryAction('close', ids) }] : []),
+        { label: t.remove, icon: <Trash2 />, danger: true, onSelect: () => actions.entryAction('remove', ids) },
+      ]);
+    },
+    [targetsOf, rawGroups, settings, moveItems, actions, activeTabId, discardMenu, globalDiscard, openMenu],
+  );
+
+  const groupMenu = useCallback(
+    (ev: React.MouseEvent, g: Group) => {
+      const run = (a: GroupAction) => () => void actions.groupAction(a, g);
+      const temp = g.kind === 'temp';
+      openMenu(at(ev), [
+        { label: t.newTabInGroup, icon: <Plus />, onSelect: run('newtab') },
+        ...(temp
+          ? [
+              { label: t.tempToDefault, icon: <FolderInput />, onSelect: run('tempToDefault') },
+              { label: t.tempToNewGroup, icon: <FolderPlus />, onSelect: run('tempToNewGroup') },
+            ]
+          : [
+              { label: t.openGroup, onSelect: run('open') },
+              { label: t.closeGroup, icon: <Power />, onSelect: run('close') },
+            ]),
+        { label: t.keepAlive, icon: <Zap />, checked: g.keepAlive, onSelect: run('keepAlive') },
+        discardMenu('group', [g.id], g.discardMinutes, globalDiscard),
+        { label: g.kind === 'normal' ? t.editGroup : t.editGroupFixed, icon: <Pencil />, onSelect: run('rename') },
+        SEP,
+        ...(temp ? [{ label: t.clearTemp, icon: <Trash2 />, danger: true, onSelect: run('clearTemp') }] : []),
+        ...(g.kind === 'normal' ? [{ label: t.deleteGroup, icon: <Trash2 />, danger: true, onSelect: run('delete') }] : []),
+      ]);
+    },
+    [actions, discardMenu, globalDiscard, openMenu],
+  );
+
+  const spaceMenu = useCallback(
+    (ev: React.MouseEvent, s: Space) =>
+      openMenu({ x: ev.clientX, y: ev.clientY + 4 }, [
+        { label: t.editSpace, icon: <Pencil />, onSelect: () => actions.editSpace(s) },
+        { label: t.keepAlive, icon: <Zap />, checked: s.keepAlive, onSelect: () => void guard(() => call('setKeepAlive', 'space', [s.id], !s.keepAlive)) },
+        SEP,
+        { label: t.deleteSpace, icon: <Trash2 />, danger: true, disabled: spaces.length <= 1, onSelect: () => void actions.deleteSpace(s) },
+      ]),
+    [actions, spaces.length, openMenu],
+  );
+
+  /** 「外观 ▸」：配色主题 + 明暗；切换时从菜单位置扩散揭示 */
+  const appearanceMenu = useCallback(
+    (origin: MenuAnchor): MenuItem => ({
+      label: t.appearance,
+      icon: <Palette />,
+      submenu: settings
+        ? [
+            ...THEMES.map((th) => ({
+              label: (
+                <span className="flex items-center gap-2">
+                  <ThemeDot swatch={th.swatch} />
+                  {th.name}
+                </span>
+              ),
+              checked: settings.theme === th.id,
+              onSelect: () => changeTheme({ theme: th.id }, origin),
+            })),
+            SEP,
+            ...(['system', 'light', 'dark'] as const).map((m) => ({
+              label: (
+                <span className="flex items-center gap-2">
+                  {m === 'system' ? <Monitor className="size-3.5" /> : m === 'light' ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
+                  {t.colorMode[m]}
+                </span>
+              ),
+              checked: settings.colorMode === m,
+              onSelect: () => changeTheme({ colorMode: m }, origin),
+            })),
+          ]
+        : [],
+    }),
+    [settings],
+  );
+
+  const mainMenu = useCallback(
+    (ev: React.MouseEvent) => {
+      const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+      const anchor = { x: r.right - 200, y: r.bottom + 2 };
+      openMenu(anchor, [
+        { label: t.newGroup, icon: <FolderPlus />, onSelect: () => actions.editGroup() },
+        { label: t.newSpace, icon: <Plus />, onSelect: () => actions.editSpace() },
+        { label: t.editSpace, icon: <Pencil />, onSelect: () => space && actions.editSpace(space) },
+        SEP,
+        { label: t.recentlyRemoved, icon: <History />, onSelect: showRemoved },
+        { label: t.mergeDuplicates, icon: <Link2 />, onSelect: () => void actions.mergeDuplicates() },
+        SEP,
+        appearanceMenu({ x: r.left + r.width / 2, y: r.top + r.height / 2 }),
+        TAB_MODE
+          ? { label: t.openInPanel, icon: <PanelRight />, onSelect: () => void chrome.sidePanel.open({ windowId: windowId! }).catch(() => {}) }
+          : { label: t.openInTab, icon: <Pin />, onSelect: () => void chrome.runtime.sendMessage({ kind: 'open-ui-tab', windowId }) },
+        { label: t.logs, icon: <Bug />, onSelect: () => void chrome.tabs.create({ url: chrome.runtime.getURL('/logs.html') }) },
+        { label: t.settings, icon: <Gear />, onSelect: () => void chrome.runtime.openOptionsPage() },
+        { label: t.help, icon: <BookOpen />, onSelect: () => void chrome.tabs.create({ url: chrome.runtime.getURL('/help.html') }) },
+      ]);
+    },
+    [actions, space, showRemoved, appearanceMenu, windowId, openMenu],
+  );
+
+  /** 多选条上的「移到…」 */
+  const moveMenu = useCallback((ev: React.MouseEvent, ids: string[]) => openMenu(at(ev), moveItems(ids)), [moveItems, openMenu]);
+
+  return { entryMenu, groupMenu, spaceMenu, mainMenu, moveMenu };
+}
+
+/** 主题预览点：左上浅色、右下深色，中间是强调色 */
+function ThemeDot({ swatch: [lb, la, db, da] }: { swatch: [string, string, string, string] }) {
+  return (
+    <span className="relative inline-flex size-3.5 shrink-0 overflow-hidden rounded-full ring-1 ring-foreground/15" style={{ background: `linear-gradient(135deg, ${lb} 50%, ${db} 50%)` }}>
+      <span className="absolute inset-[3px] rounded-full" style={{ background: `linear-gradient(135deg, ${la} 50%, ${da} 50%)` }} />
+    </span>
+  );
+}

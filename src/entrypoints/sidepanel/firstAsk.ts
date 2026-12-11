@@ -1,6 +1,6 @@
-import { t } from '../../i18n/zh';
-import { type FirstAskKey, type Settings, saveSettings } from '../../core/settings';
-import type { useDialogs } from '../../ui/dialogs';
+import { t } from '@/i18n/zh';
+import { type FirstAskKey, type Settings, saveSettings } from '@/core/settings';
+import type { Dialogs } from '@/components/app/dialogs';
 
 /**
  * 首次询问型设置：已有值（包括导入或同步来的）直接返回；否则弹窗询问并保存。用户取消返回 null。
@@ -8,7 +8,7 @@ import type { useDialogs } from '../../ui/dialogs';
 export async function ensureFirstAsk<K extends FirstAskKey>(
   key: K,
   settings: Settings,
-  dialogs: ReturnType<typeof useDialogs>,
+  dialogs: Dialogs,
 ): Promise<NonNullable<Settings[K]> | null> {
   const cur = settings[key];
   if (cur !== undefined) return cur as NonNullable<Settings[K]>;

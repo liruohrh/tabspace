@@ -75,6 +75,12 @@ export const zh = {
   newSpace: '新建 Space',
   spaceName: 'Space 名称',
   nameLabel: '名称',
+  appearance: '外观',
+  colorMode: { system: '跟随系统', light: '浅色', dark: '深色' } as Record<'system' | 'light' | 'dark', string>,
+  loading: '加载中…',
+  clearSearch: '清空搜索',
+  emptyRemovedHint: '移除的条目会在这里保留一段时间，可以随时恢复。',
+  noResultsHint: '试试网址里的词，或者换个关键字。',
   importLinks: {
     done: (spaces: number, groups: number, entries: number, skipped: number) =>
       `已导入：新增 ${spaces} 个 Space、${groups} 个分组，${entries} 个链接${skipped ? `，跳过 ${skipped} 个重复链接` : ''}`,
@@ -88,6 +94,8 @@ export const zh = {
   cancel: '取消',
   ok: '确定',
   selectedN: (n: number) => `已选 ${n} 项`,
+  /** 多选条：数字单独做滚动动画，所以拆成前后两段 */
+  selectedParts: ['已选', '项'] as const,
   noResults: '没有匹配的条目',
   emptyGroup: '空',
   dupExists: '已存在相同网址的条目',
