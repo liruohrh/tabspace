@@ -6,6 +6,7 @@ import { DEFAULT_SETTINGS, type Settings, loadSettings, onSettingsChanged, saveS
 import { Engine, type BootKind, type ChromeLike } from '../background/engine';
 import { syncPaletteRegistration } from '../background/palette';
 import { Bridge, getBridgeToken, resetBridgeToken } from '../background/bridge';
+import { applyUiMode, ensureUiTab, isOwnUi } from '../background/uiTab';
 
 export default defineBackground({
   type: 'module',
@@ -13,7 +14,9 @@ export default defineBackground({
     let settings: Settings = DEFAULT_SETTINGS;
     const settingsReady = loadSettings().then((s) => (settings = s));
     onSettingsChanged((s) => {
+      const uiChanged = s.uiMode !== settings.uiMode;
       settings = s;
+      if (uiChanged) void applyUiMode(s);
       void syncPaletteRegistration(s.paletteEnabled);
       bridge.sync(s);
     });
@@ -30,6 +33,7 @@ export default defineBackground({
           }, 300),
         );
       },
+      isExcludedUrl: isOwnUi,
     });
 
     // ---- 本地调试桥（默认关闭） ----
@@ -100,7 +104,17 @@ export default defineBackground({
       await chrome.storage.session.set({ booted: true });
     });
 
-    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+    // 界面模式：侧边栏 / 固定标签页 / 两者
+    void settingsReady.then((s) => applyUiMode(s));
+    chrome.action.onClicked.addListener((tab) => {
+      // 只有在「固定标签页」模式（不由点击图标打开侧边栏）时才会触发
+      if (tab.windowId !== undefined) void ensureUiTab(tab.windowId, true);
+    });
+    chrome.windows.onCreated.addListener((w) => {
+      if (settings.uiMode !== 'sidepanel' && w.type === 'normal' && !w.incognito && w.id !== undefined) {
+        void ensureUiTab(w.id, false).catch(() => {});
+      }
+    });
     chrome.alarms.create('reclaim', { periodInMinutes: 1 });
     chrome.alarms.onAlarm.addListener((a) => {
       if (a.name === 'reclaim') {
@@ -146,10 +160,14 @@ export default defineBackground({
     chrome.commands.onCommand.addListener((command, tab) => {
       const windowId = tab?.windowId;
       if (command === 'focus-search' && windowId !== undefined) {
-        // 必须在用户手势的同步调用栈中打开侧边栏
-        chrome.sidePanel.open({ windowId }).catch(() => {});
-        void chrome.storage.session.set({ focusSearchAt: Date.now() });
-        chrome.runtime.sendMessage({ kind: 'focus-search' }).catch(() => {});
+        if (settings.uiMode === 'pinnedTab') {
+          void ensureUiTab(windowId, true);
+        } else {
+          // 必须在用户手势的同步调用栈中打开侧边栏
+          chrome.sidePanel.open({ windowId }).catch(() => {});
+        }
+        void chrome.storage.session.set({ focusSearchAt: Date.now(), focusSearchWindow: windowId });
+        chrome.runtime.sendMessage({ kind: 'focus-search', windowId }).catch(() => {});
       } else if (command === 'keep-current' && windowId !== undefined) {
         void engine.run(() => engine.keepActiveTab(windowId));
       } else if (command === 'toggle-palette' && tab?.id !== undefined && settings.paletteEnabled) {
@@ -182,6 +200,11 @@ export default defineBackground({
       if (sender.id !== chrome.runtime.id) return;
       if (msg?.kind === 'bridge-info') {
         void getBridgeToken().then((token) => sendResponse({ token, connected: bridge.connected }));
+        return true;
+      }
+      if (msg?.kind === 'open-ui-tab') {
+        const wid = (msg as { windowId?: number }).windowId;
+        if (wid !== undefined) void ensureUiTab(wid, true).then(() => sendResponse(true));
         return true;
       }
       if (msg?.kind === 'bridge-reset-token') {

@@ -425,3 +425,17 @@ describe('新标签页', () => {
     expect(nts.every((e) => e.tabId !== NO_TAB)).toBe(true);
   });
 });
+
+describe('tabspace 自己的界面标签', () => {
+  it('固定的界面标签页不会成为条目', async () => {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'chrome-extension://tabspace/sidepanel.html?mode=tab', { pinned: true });
+    fake.seedTab(1, 'https://a.com', { active: true });
+    const h = await installed({ chrome: fake });
+    await h.cmd(() => h.engine.boot('install'));
+    await h.fake.userOpen(1, 'chrome-extension://tabspace/sidepanel.html?mode=tab');
+    await h.settle();
+    const urls = (await h.entries()).map((e) => e.url);
+    expect(urls).toEqual(['https://a.com']);
+  });
+});

@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { BookOpen, Bug, Copy, Eye, EyeOff, FolderPlus, History, Link2, Menu as MenuIcon, Moon, Pencil, Pin, Plus, Power, RotateCcw, Search, Settings as Gear, Trash2, X, Zap } from 'lucide-react';
+import { BookOpen, Bug, Copy, PanelRight, Eye, EyeOff, FolderPlus, History, Link2, Menu as MenuIcon, Moon, Pencil, Pin, Plus, Power, RotateCcw, Search, Settings as Gear, Trash2, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { db } from '../../core/db';
 import { call } from '../../core/messages';
@@ -21,6 +21,9 @@ import { SpaceIconView } from '../../ui/spaceIcons';
 
 type MenuState = { x: number; y: number; items: MenuItem[] } | null;
 
+/** 同一个页面既用作侧边栏，也用作「固定标签页」模式下的标签（?mode=tab） */
+const TAB_MODE = new URLSearchParams(location.search).get('mode') === 'tab';
+
 export function App() {
   const dialogs = useDialogs();
   const [windowId, setWindowId] = useState<number | null>(null);
@@ -38,6 +41,8 @@ export function App() {
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<EntryListHandle>(null);
   const resultsRef = useRef<Entry[]>([]);
+  const windowIdRef = useRef<number | null>(null);
+  windowIdRef.current = windowId;
 
   // ---- 基础状态 ----
   useEffect(() => {
@@ -48,9 +53,15 @@ export function App() {
 
   useEffect(() => {
     if (windowId === null) return;
-    const refresh = () => chrome.tabs.query({ active: true, windowId }).then(([tab]) => setActiveTabId(tab?.id ?? NO_TAB));
-    refresh();
-    const onAct = (info: chrome.tabs.OnActivatedInfo) => info.windowId === windowId && setActiveTabId(info.tabId);
+    // 标签页模式下，自己这个标签不算“当前标签”：高亮的是最近一次切到的其他标签
+    let selfTabId: number | undefined;
+    const refresh = async () => {
+      if (TAB_MODE) selfTabId ??= (await chrome.tabs.getCurrent())?.id;
+      const [tab] = await chrome.tabs.query({ active: true, windowId });
+      if (tab?.id !== selfTabId) setActiveTabId(tab?.id ?? NO_TAB);
+    };
+    void refresh();
+    const onAct = (info: chrome.tabs.OnActivatedInfo) => info.windowId === windowId && info.tabId !== selfTabId && setActiveTabId(info.tabId);
     chrome.tabs.onActivated.addListener(onAct);
     chrome.tabs.onReplaced.addListener(refresh);
     return () => {
@@ -65,10 +76,12 @@ export function App() {
       setView('list');
       setTimeout(() => searchRef.current?.focus(), 0);
     };
-    const onMsg = (m: { kind?: string }) => m?.kind === 'focus-search' && focus();
+    // 只响应本窗口的快捷键（多个窗口都开着侧边栏 / 界面标签时）
+    const mine = (w: unknown) => w === undefined || w === windowIdRef.current;
+    const onMsg = (m: { kind?: string; windowId?: number }) => m?.kind === 'focus-search' && mine(m.windowId) && focus();
     chrome.runtime.onMessage.addListener(onMsg);
-    chrome.storage.session.get('focusSearchAt').then((r) => {
-      if (Date.now() - Number(r.focusSearchAt ?? 0) < 3000) focus();
+    chrome.storage.session.get(['focusSearchAt', 'focusSearchWindow']).then((r) => {
+      if (Date.now() - Number(r.focusSearchAt ?? 0) < 3000 && mine(r.focusSearchWindow)) focus();
     });
     return () => chrome.runtime.onMessage.removeListener(onMsg);
   }, []);
@@ -359,6 +372,9 @@ export function App() {
           toast(removed.length ? { text: t.mergedN(removed.length), actions: [{ label: t.undo, onClick: () => void call('restoreRemoved', removed) }] } : { text: t.noDuplicates });
         }) },
         { separator: true, label: '' },
+        TAB_MODE
+          ? { label: t.openInPanel, icon: <PanelRight size={13} />, onSelect: () => void chrome.sidePanel.open({ windowId: windowId! }).catch(() => {}) }
+          : { label: t.openInTab, icon: <Pin size={13} />, onSelect: () => void chrome.runtime.sendMessage({ kind: 'open-ui-tab', windowId }) },
         { label: t.logs, icon: <Bug size={13} />, onSelect: () => void chrome.tabs.create({ url: chrome.runtime.getURL('/logs.html') }) },
         { label: t.settings, icon: <Gear size={13} />, onSelect: () => void chrome.runtime.openOptionsPage() },
         { label: t.help, icon: <BookOpen size={13} />, onSelect: () => void chrome.tabs.create({ url: chrome.runtime.getURL('/help.html') }) },
@@ -408,8 +424,14 @@ export function App() {
     return <div className="p-4 text-[13px] text-zinc-400">加载中…</div>;
   }
 
-  return (
-    <div className="relative flex h-screen flex-col bg-zinc-50 text-zinc-900 dark:bg-zinc-900 dark:text-zinc-100" onWheel={onWheel}>
+  const body = (
+    <div
+      className={cn(
+        'relative flex h-screen flex-col bg-zinc-50 text-zinc-900 dark:bg-zinc-900 dark:text-zinc-100',
+        TAB_MODE && 'mx-auto w-full max-w-3xl border-x border-zinc-200 shadow-sm dark:border-zinc-800',
+      )}
+      onWheel={onWheel}
+    >
       {/* 顶部：Space 栏（只有一个 Space 时隐藏） */}
       {spaces.length > 1 && (
         <SpaceBar
@@ -582,4 +604,5 @@ export function App() {
       {spaceEditor && <SpaceEditor space={spaceEditor.space} onSave={(d) => void saveSpace(d)} onClose={() => setSpaceEditor(null)} />}
     </div>
   );
+  return TAB_MODE ? <div className="min-h-screen bg-zinc-100 dark:bg-zinc-950">{body}</div> : body;
 }

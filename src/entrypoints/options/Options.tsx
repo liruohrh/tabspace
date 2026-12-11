@@ -89,6 +89,20 @@ export function Options() {
   const [s, setS] = useState<Settings | null>(null);
   const [rules, setRules] = useState('');
   const [msg, setMsg] = useState('');
+  /** 侧边栏当前在哪一边：Chrome 140+ 才能读取，插件无法修改，只能引导到 Chrome 设置 */
+  const [side, setSide] = useState<'left' | 'right' | 'unknown'>('unknown');
+  useEffect(() => {
+    const read = () => {
+      chrome.sidePanel
+        .getLayout?.()
+        .then((l) => setSide(l.side))
+        .catch(() => setSide('unknown'));
+    };
+    read();
+    // 从 Chrome 设置页切回来时刷新
+    window.addEventListener('focus', read);
+    return () => window.removeEventListener('focus', read);
+  }, []);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -166,6 +180,26 @@ export function Options() {
           </Row>
           <Row label="打开已存在的网址时">
             <Select value={s.duplicateAction} options={askOpts('duplicateAction') as [Settings['duplicateAction'] & string, string][]} onChange={(v) => set({ duplicateAction: v })} />
+          </Row>
+        </Section>
+
+        <Section title="界面">
+          <Row label="界面位置" hint="侧边栏：常驻窗口一侧，最小宽度由 Chrome 决定。固定标签页：像 OneTab 一样钉在每个窗口标签栏的最左边，不占网页宽度，用工具栏图标或 Alt+T 切过去。">
+            <Select
+              value={s.uiMode}
+              options={[
+                ['sidepanel', '侧边栏'],
+                ['pinnedTab', '固定标签页（像 OneTab）'],
+                ['both', '两者都用'],
+              ]}
+              onChange={(v) => set({ uiMode: v ?? 'sidepanel' })}
+            />
+          </Row>
+          <Row
+            label="侧边栏在左还是右"
+            hint={`当前：${side === 'left' ? '左侧' : side === 'right' ? '右侧' : '未知（需要 Chrome 140 及以上才能读取）'}。Chrome 不允许插件修改侧边栏位置，需要在 Chrome 的「外观」设置里改「侧边栏位置」。`}
+          >
+            <Button onClick={() => chrome.tabs.create({ url: 'chrome://settings/appearance' })}>去 Chrome 设置修改</Button>
           </Row>
         </Section>
 

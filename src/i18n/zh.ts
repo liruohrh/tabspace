@@ -25,6 +25,8 @@ export const zh = {
   moveToSpace: '移到 Space',
   moveTo: '移到…',
   help: '使用帮助',
+  openInTab: '在固定标签页中打开',
+  openInPanel: '在侧边栏中打开',
   closeGroup: '关闭整组',
   clearTemp: '清空临时区',
   rename: '重命名',

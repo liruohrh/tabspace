@@ -207,6 +207,7 @@ export async function makeHarness(opts: { settings?: Partial<Settings>; dbName?:
     now: () => fake.clock.now,
     uuid: () => 'id' + ++n,
     scheduleOrderSync: (w) => syncQueue.add(w),
+    isExcludedUrl: (u) => u.startsWith('chrome-extension://tabspace/sidepanel.html'),
   });
   fake.engine = engine;
 

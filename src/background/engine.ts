@@ -42,6 +42,8 @@ export interface EngineHooks {
   scheduleOrderSync?: (windowId: number) => void;
   now?: () => number;
   uuid?: () => string;
+  /** 不纳入管理的网址（tabspace 自己的界面标签页） */
+  isExcludedUrl?: (url: string) => boolean;
 }
 
 export class Engine {
@@ -145,6 +147,7 @@ export class Engine {
   }
 
   private async managedTab(tab: Tab) {
+    if (this.hooks.isExcludedUrl?.(tab.url || tab.pendingUrl || '')) return false;
     return !tab.incognito && tab.id !== undefined && tab.id !== NO_TAB && (await this.isNormalWindow(tab.windowId));
   }
 

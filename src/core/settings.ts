@@ -29,6 +29,8 @@ export interface Settings {
   keepAliveRules: string[];
   /** 网页浮层快速切换（需额外权限） */
   paletteEnabled: boolean;
+  /** 界面位置：侧边栏；固定标签页（像 OneTab，钉在标签栏最左边）；两者都用 */
+  uiMode: 'sidepanel' | 'pinnedTab' | 'both';
   /** 调试模式：额外记录每个标签事件的详细日志 */
   debugMode: boolean;
   /** 本地调试桥：插件主动连接 ws://127.0.0.1:端口，供本机工具读取状态与执行命令（需令牌） */
@@ -49,6 +51,7 @@ export const DEFAULT_SETTINGS: Settings = {
   purgeRemoved: { enabled: true, days: 30 },
   keepAliveRules: [],
   paletteEnabled: false,
+  uiMode: 'sidepanel',
   debugMode: false,
   bridgeEnabled: false,
   bridgePort: 17373,
