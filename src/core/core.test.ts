@@ -1,0 +1,145 @@
+import { describe, expect, it } from 'vitest';
+import { computeMoves } from './order';
+import { isKeepAlive, matchKeepAliveRule, planReclaim, urlKey } from './policy';
+import { matchTabs } from './reconcile';
+import { searchEntries } from './search';
+import { DEFAULT_SETTINGS, normalizeSettings } from './settings';
+import type { Entry } from './model';
+
+const entry = (p: Partial<Entry>): Entry => ({
+  id: 'e',
+  spaceId: 's',
+  groupId: 'g',
+  url: '',
+  initialUrl: '',
+  title: '',
+  favIconUrl: '',
+  order: 'a0',
+  keepAlive: false,
+  openerEntryId: null,
+  wasOpen: false,
+  createdAt: 0,
+  lastActiveAt: 0,
+  tabId: -1,
+  windowId: -1,
+  discarded: false,
+  audible: false,
+  restoreHint: null,
+  fresh: false,
+  ...p,
+});
+
+describe('settings', () => {
+  it('首次询问型字段没有默认值', () => {
+    const s = normalizeSettings({});
+    expect(s.spaceSwitchMode).toBeUndefined();
+    expect(s.linkOpenTarget).toBeUndefined();
+    expect(s.duplicateAction).toBeUndefined();
+    expect(s.autoDiscard).toEqual(DEFAULT_SETTINGS.autoDiscard);
+  });
+  it('导入的值被保留，嵌套对象做合并', () => {
+    const s = normalizeSettings({ spaceSwitchMode: 'close', autoClose: { hours: 3 } });
+    expect(s.spaceSwitchMode).toBe('close');
+    expect(s.autoClose).toEqual({ enabled: true, hours: 3 });
+  });
+});
+
+describe('policy', () => {
+  it('urlKey 去掉 hash 与根路径斜杠', () => {
+    expect(urlKey('https://a.com/#x')).toBe('https://a.com');
+    expect(urlKey('https://a.com/p/#x')).toBe('https://a.com/p/');
+  });
+  it('保活域名规则', () => {
+    expect(matchKeepAliveRule('example.com', 'https://music.example.com/x')).toBe(true);
+    expect(matchKeepAliveRule('example.com', 'https://example.com')).toBe(true);
+    expect(matchKeepAliveRule('*.example.com', 'https://example.com')).toBe(false);
+    expect(matchKeepAliveRule('/youtube\\.com\\/watch/', 'https://www.youtube.com/watch?v=1')).toBe(true);
+    expect(matchKeepAliveRule('example.com', 'https://notexample.com')).toBe(false);
+  });
+  it('保活四个层级任一开启即生效', () => {
+    const e = entry({ url: 'https://x.com' });
+    expect(isKeepAlive(e, { keepAlive: false }, { keepAlive: true }, [])).toBe(true);
+    expect(isKeepAlive(e, { keepAlive: true }, undefined, [])).toBe(true);
+    expect(isKeepAlive(e, undefined, undefined, ['x.com'])).toBe(true);
+    expect(isKeepAlive(e, undefined, undefined, [])).toBe(false);
+  });
+  it('回收：激活/发声/固定跳过', () => {
+    const tab = { active: false, audible: false, discarded: false, pinned: false };
+    const plan = planReclaim(
+      [
+        { entry: entry({ id: '1', tabId: 1 }), group: undefined, space: undefined, tab },
+        { entry: entry({ id: '2', tabId: 2 }), group: undefined, space: undefined, tab: { ...tab, audible: true } },
+        { entry: entry({ id: '3', tabId: 3, lastActiveAt: 99_000_000 }), group: undefined, space: undefined, tab },
+      ],
+      DEFAULT_SETTINGS,
+      100_000_000,
+    );
+    expect(plan.close).toEqual(['1']);
+    expect(plan.discard).toEqual([]);
+  });
+});
+
+describe('computeMoves', () => {
+  it('得到目标顺序', () => {
+    const cur = [1, 2, 3, 4];
+    const want = [4, 2, 1, 3];
+    const moves = computeMoves(cur, want);
+    const arr = cur.slice();
+    for (const m of moves) {
+      arr.splice(arr.indexOf(m.tabId), 1);
+      arr.splice(m.index, 0, m.tabId);
+    }
+    expect(arr).toEqual(want);
+  });
+  it('已有顺序不产生移动；未知标签放到末尾', () => {
+    expect(computeMoves([1, 2, 3], [1, 2, 3])).toEqual([]);
+    expect(computeMoves([9, 1, 2], [1, 2])).toEqual([
+      { tabId: 1, index: 0 },
+      { tabId: 2, index: 1 },
+    ]);
+  });
+});
+
+describe('matchTabs', () => {
+  it('同网址多开按位置对应', () => {
+    const m = matchTabs(
+      [
+        { tabId: 10, windowId: 1, index: 0, url: 'https://x.com' },
+        { tabId: 11, windowId: 1, index: 1, url: 'https://y.com' },
+        { tabId: 12, windowId: 1, index: 2, url: 'https://x.com' },
+      ],
+      [
+        { id: 'late', url: 'https://x.com', prevWindowId: 5, prevIndex: 2, priority: 0 },
+        { id: 'early', url: 'https://x.com', prevWindowId: 5, prevIndex: 0, priority: 0 },
+        { id: 'y', url: 'https://y.com', prevWindowId: 5, prevIndex: 1, priority: 0 },
+      ],
+    );
+    expect(m.get(10)).toBe('early');
+    expect(m.get(12)).toBe('late');
+    expect(m.get(11)).toBe('y');
+  });
+  it('优先级高的候选优先', () => {
+    const m = matchTabs(
+      [{ tabId: 1, windowId: 1, index: 0, url: 'https://x.com' }],
+      [
+        { id: 'removed', url: 'https://x.com', prevWindowId: 5, prevIndex: 0, priority: 1 },
+        { id: 'open', url: 'https://x.com', prevWindowId: 5, prevIndex: 3, priority: 0 },
+      ],
+    );
+    expect(m.get(1)).toBe('open');
+  });
+});
+
+describe('search', () => {
+  it('标题、网址、中文子串都能搜到；当前 Space 与已打开优先', () => {
+    const list = [
+      entry({ id: 'a', title: 'GitHub Pull Request', url: 'https://github.com/x/pull/1', spaceId: 'other' }),
+      entry({ id: 'b', title: 'GitHub Issues', url: 'https://github.com/x/issues', spaceId: 'cur', tabId: 5 }),
+      entry({ id: 'c', title: '设计文档 v2', url: 'https://docs.example.com/d' }),
+    ];
+    expect(searchEntries(list, 'github', { currentSpaceId: 'cur' })[0].entry.id).toBe('b');
+    expect(searchEntries(list, 'pull').map((h) => h.entry.id)).toEqual(['a']);
+    expect(searchEntries(list, '设计').map((h) => h.entry.id)).toEqual(['c']);
+    expect(searchEntries(list, 'docs exam').map((h) => h.entry.id)).toEqual(['c']);
+  });
+});

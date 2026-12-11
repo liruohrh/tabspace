@@ -1,0 +1,6 @@
+node_modules
+.output
+.wxt
+e2e/*.png
+*.log
+.bridge-token

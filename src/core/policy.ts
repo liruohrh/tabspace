@@ -1,0 +1,172 @@
+import type { Entry, Group, GroupKind, Space } from './model';
+import { NO_TAB } from './model';
+import type { Settings } from './settings';
+
+/** 用于重复检测与重启对应的网址键：去掉 #hash，去掉末尾单独的 / */
+export function urlKey(url: string): string {
+  if (!url) return '';
+  const hash = url.indexOf('#');
+  let u = hash >= 0 ? url.slice(0, hash) : url;
+  if (u.endsWith('/') && /^[a-z-]+:\/\/[^/]+\/$/i.test(u)) u = u.slice(0, -1);
+  return u;
+}
+
+/** 不参与重复检测的网址（新标签页、空白页等） */
+export function isTrivialUrl(url: string): boolean {
+  return (
+    !url ||
+    url === 'about:blank' ||
+    url.startsWith('chrome://newtab') ||
+    url.startsWith('chrome://new-tab-page') ||
+    url.startsWith('edge://newtab')
+  );
+}
+
+/**
+ * 只有普通网页才休眠：对 about:blank、chrome:// 等页面调用 tabs.discard 没有意义，
+ * 而且实测会让部分 Chromium 版本直接崩溃。
+ */
+export function canDiscard(url: string): boolean {
+  return /^(https?|file):/i.test(url);
+}
+
+export function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 保活域名规则匹配：
+ * - `example.com`：匹配 example.com 及其所有子域名
+ * - `*.example.com`：只匹配子域名
+ * - `/regex/`：对完整网址做正则匹配
+ */
+export function matchKeepAliveRule(rule: string, url: string): boolean {
+  const r = rule.trim();
+  if (!r || r.startsWith('#')) return false;
+  if (r.length > 2 && r.startsWith('/') && r.endsWith('/')) {
+    try {
+      return new RegExp(r.slice(1, -1), 'i').test(url);
+    } catch {
+      return false;
+    }
+  }
+  const host = hostOf(url);
+  if (!host) return false;
+  const pat = r.toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  if (pat.startsWith('*.')) {
+    const base = pat.slice(2);
+    return host.endsWith('.' + base);
+  }
+  return host === pat || host.endsWith('.' + pat);
+}
+
+export function isKeepAlive(
+  entry: Pick<Entry, 'keepAlive' | 'url'>,
+  group: Pick<Group, 'keepAlive'> | undefined,
+  space: Pick<Space, 'keepAlive'> | undefined,
+  rules: string[],
+): boolean {
+  if (entry.keepAlive || group?.keepAlive || space?.keepAlive) return true;
+  return rules.some((r) => matchKeepAliveRule(r, entry.url));
+}
+
+/** 插件外关闭标签时，条目应该「关闭」还是「移除」 */
+export function externalCloseAction(kind: GroupKind, s: Settings): 'close' | 'remove' {
+  return kind === 'temp' ? s.externalCloseTemp : s.externalCloseGrouped;
+}
+
+/**
+ * 📌留下：临时条目应进入哪个分组。
+ * 来源条目仍存在且不在临时区 → 来源分组；否则 → 本 Space 的默认分组。
+ */
+export function keepTargetGroup(
+  entry: Pick<Entry, 'spaceId'>,
+  openerGroup: Group | undefined,
+  defaultGroup: Group,
+): string {
+  if (openerGroup && openerGroup.kind !== 'temp' && openerGroup.spaceId === entry.spaceId) return openerGroup.id;
+  return defaultGroup.id;
+}
+
+export interface ReclaimInput {
+  entry: Entry;
+  group: Group | undefined;
+  space: Space | undefined;
+  /** 真实标签的状态 */
+  tab: { active: boolean; audible: boolean; discarded: boolean; lastAccessed?: number; pinned: boolean };
+}
+
+export interface ReclaimPlan {
+  discard: number[]; // tabIds
+  close: string[]; // entryIds
+}
+
+/** 为什么这个标签（不）会被回收 */
+export type ReclaimReason =
+  | 'active' // 当前激活的标签
+  | 'audible' // 正在播放声音
+  | 'pinned' // Chrome 固定标签
+  | 'keepAlive' // 保活
+  | 'not-web' // 非普通网页（about:、chrome:// 等），不休眠
+  | 'discarded' // 已休眠，等待自动关闭
+  | 'disabled' // 自动休眠和自动关闭都没开
+  | 'waiting' // 闲置时间未到
+  | 'due'; // 已到期，本次执行
+
+export interface ReclaimExplain {
+  entryId: string;
+  action: 'discard' | 'close' | 'none';
+  reason: ReclaimReason;
+  idleMs: number;
+  /** 距离自动休眠还有多久（不适用为 null） */
+  discardInMs: number | null;
+  /** 距离自动关闭还有多久（不适用为 null） */
+  closeInMs: number | null;
+}
+
+/**
+ * 自动回收的逐条解释：闲置超过阈值的标签先休眠，再关闭。保活、激活、发声、固定标签一律跳过。
+ */
+export function explainReclaim(items: ReclaimInput[], s: Settings, now: number): ReclaimExplain[] {
+  const out: ReclaimExplain[] = [];
+  for (const { entry, group, space, tab } of items) {
+    if (entry.tabId === NO_TAB) continue;
+    const last = Math.max(entry.lastActiveAt || 0, tab.lastAccessed || 0);
+    const idleMs = Math.max(0, now - last);
+    const closeOn = s.autoClose.enabled && s.autoClose.hours > 0;
+    const discardOn = s.autoDiscard.enabled && s.autoDiscard.minutes > 0 && canDiscard(entry.url);
+    const closeInMs = closeOn ? s.autoClose.hours * 3600_000 - idleMs : null;
+    const discardInMs = discardOn && !tab.discarded ? s.autoDiscard.minutes * 60_000 - idleMs : null;
+    const base = { entryId: entry.id, idleMs, discardInMs, closeInMs };
+    const skip = (reason: ReclaimReason) => out.push({ ...base, action: 'none', reason, discardInMs: null, closeInMs: null });
+    if (tab.active) skip('active');
+    else if (tab.audible) skip('audible');
+    else if (tab.pinned) skip('pinned');
+    else if (isKeepAlive(entry, group, space, s.keepAliveRules)) skip('keepAlive');
+    else if (closeInMs !== null && closeInMs <= 0) out.push({ ...base, action: 'close', reason: 'due' });
+    else if (discardInMs !== null && discardInMs <= 0) out.push({ ...base, action: 'discard', reason: 'due' });
+    else if (!closeOn && !discardOn)
+      out.push({ ...base, action: 'none', reason: !canDiscard(entry.url) && s.autoDiscard.enabled ? 'not-web' : 'disabled' });
+    else
+      out.push({
+        ...base,
+        action: 'none',
+        reason: tab.discarded ? 'discarded' : discardInMs === null && s.autoDiscard.enabled && !canDiscard(entry.url) ? 'not-web' : 'waiting',
+      });
+  }
+  return out;
+}
+
+export function planReclaim(items: ReclaimInput[], s: Settings, now: number): ReclaimPlan {
+  const plan: ReclaimPlan = { discard: [], close: [] };
+  const byId = new Map(items.map((i) => [i.entry.id, i.entry]));
+  for (const x of explainReclaim(items, s, now)) {
+    if (x.action === 'close') plan.close.push(x.entryId);
+    if (x.action === 'discard') plan.discard.push(byId.get(x.entryId)!.tabId);
+  }
+  return plan;
+}
