@@ -28,12 +28,17 @@ export async function ensureUiTab(windowId: number, focus: boolean) {
   return tab;
 }
 
-/** 按设置应用界面模式：工具栏图标行为、每个窗口的界面标签 */
-export async function applyUiMode(s: Pick<Settings, 'uiMode'>) {
+/**
+ * 按设置应用界面模式：工具栏图标行为、每个窗口的界面标签。
+ * prevMode：设置刚从哪个模式改过来。只有从「固定标签页 / 两者」改成「侧边栏」时才收掉界面标签；
+ * 后台启动时不传（SW 闲置后会频繁重启，不能每次都关掉用户手动打开的界面标签）。
+ */
+export async function applyUiMode(s: Pick<Settings, 'uiMode'>, prevMode?: Settings['uiMode']) {
   const panel = s.uiMode !== 'pinnedTab';
   await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: panel }).catch(() => {});
   const wins = await chrome.windows.getAll({ windowTypes: ['normal'] });
   if (s.uiMode === 'sidepanel') {
+    if (!prevMode || prevMode === 'sidepanel') return;
     // 切回纯侧边栏：关掉界面标签（如果它是窗口里唯一的标签就留着，免得关掉整个窗口）
     for (const w of wins) {
       const tabs = await chrome.tabs.query({ windowId: w.id });

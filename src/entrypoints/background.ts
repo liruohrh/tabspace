@@ -14,9 +14,9 @@ export default defineBackground({
     let settings: Settings = DEFAULT_SETTINGS;
     const settingsReady = loadSettings().then((s) => (settings = s));
     onSettingsChanged((s) => {
-      const uiChanged = s.uiMode !== settings.uiMode;
+      const prevMode = settings.uiMode;
       settings = s;
-      if (uiChanged) void applyUiMode(s);
+      if (s.uiMode !== prevMode) void applyUiMode(s, prevMode);
       void syncPaletteRegistration(s.paletteEnabled);
       bridge.sync(s);
     });
