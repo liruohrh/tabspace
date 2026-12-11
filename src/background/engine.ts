@@ -1005,14 +1005,17 @@ export class Engine {
     else await this.db.entries.update(e.id, { url: e.initialUrl });
   }
 
-  async createGroup(spaceId: string, name: string, color = '') {
+  async createGroup(spaceId: string, name: string, color = '', icon: Group['icon'] = null) {
     const groups = (await this.db.groups.where('spaceId').equals(spaceId).toArray()).filter((g) => g.kind === 'normal').sort(byOrder);
-    const g = this.makeGroup(spaceId, 'normal', name, keyAfter(groups.at(-1)?.order), color);
+    const g = { ...this.makeGroup(spaceId, 'normal', name, keyAfter(groups.at(-1)?.order), color), icon };
     await this.db.groups.add(g);
     return g.id;
   }
 
-  async updateGroup(groupId: string, patch: Partial<Pick<Group, 'name' | 'color' | 'collapsed' | 'keepAlive'>>) {
+  async updateGroup(groupId: string, patch: Partial<Pick<Group, 'name' | 'color' | 'icon' | 'collapsed' | 'keepAlive'>>) {
+    const g = await this.db.groups.get(groupId);
+    // 临时区和默认分组的名字固定
+    if (g && g.kind !== 'normal' && 'name' in patch) patch = { ...patch, name: g.name };
     await this.db.groups.update(groupId, patch);
   }
 

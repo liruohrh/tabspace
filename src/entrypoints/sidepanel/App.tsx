@@ -16,8 +16,8 @@ import { ensureFirstAsk } from './firstAsk';
 import { RemovedView } from './RemovedView';
 import { SearchResults } from './SearchResults';
 import { SpaceBar } from './SpaceBar';
-import { SpaceEditor, type SpaceDraft } from './SpaceEditor';
-import { SpaceIconView } from '../../ui/spaceIcons';
+import { IconEditor, type IconEditorProps } from './IconEditor';
+import { SPACE_COLORS, SpaceIconView, iconOf } from '../../ui/spaceIcons';
 
 type MenuState = { x: number; y: number; items: MenuItem[] } | null;
 
@@ -37,7 +37,7 @@ export function App() {
   const [anchor, setAnchor] = useState<string | null>(null);
   const [menu, setMenu] = useState<MenuState>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const [spaceEditor, setSpaceEditor] = useState<{ space?: Space } | null>(null);
+  const [editor, setEditor] = useState<Omit<IconEditorProps, 'onClose'> | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<EntryListHandle>(null);
   const resultsRef = useRef<Entry[]>([]);
@@ -260,25 +260,46 @@ export function App() {
     [anchor, openEntry],
   );
 
-  const createGroup = useCallback(async () => {
-    const r = await dialogs.form(t.newGroup, [{ key: 'name', label: t.newGroupName, maxLength: 60 }]);
-    if (r?.name.trim()) await guard(() => call('createGroup', spaceId, r.name.trim()));
-  }, [dialogs, guard, spaceId]);
 
-  const editSpace = useCallback((s?: Space) => setSpaceEditor({ space: s }), []);
-  const saveSpace = useCallback(
-    async (d: SpaceDraft) => {
-      const s = spaceEditor?.space;
-      setSpaceEditor(null);
-      const emoji = d.icon.kind === 'emoji' ? d.icon.value : '📁';
-      if (s) await guard(() => call('updateSpace', s.id, { name: d.name, icon: d.icon, emoji, color: d.color }));
-      else {
-        const id = await call('createSpace', d.name, emoji, d.color, d.icon);
-        await switchSpace(id);
-      }
-    },
-    [spaceEditor, guard, switchSpace],
+  /** 新建 / 编辑 Space（名称、图标、颜色） */
+  const editSpace = useCallback(
+    (s?: Space) =>
+      setEditor({
+        title: s ? t.editSpace : t.newSpace,
+        initial: { name: s?.name ?? '', icon: s ? iconOf(s) : { kind: 'emoji', value: '📁' }, color: s?.color ?? SPACE_COLORS[spaces.length % SPACE_COLORS.length] },
+        onSave: async (d) => {
+          setEditor(null);
+          const icon = d.icon ?? { kind: 'emoji' as const, value: '📁' };
+          const emoji = icon.kind === 'emoji' ? icon.value : '📁';
+          if (s) await guard(() => call('updateSpace', s.id, { name: d.name, icon, emoji, color: d.color }));
+          else {
+            const id = await call('createSpace', d.name, emoji, d.color, icon);
+            await switchSpace(id);
+          }
+        },
+      }),
+    [spaces.length, guard, switchSpace],
   );
+
+  /** 新建 / 编辑分组（名称、图标、颜色）；临时区和默认分组的名字固定 */
+  const editGroup = useCallback(
+    (g?: Group) =>
+      setEditor({
+        title: g ? (g.kind === 'normal' ? t.editGroup : t.editGroupFixed) : t.newGroup,
+        initial: { name: g ? (g.kind === 'temp' ? t.temp : g.kind === 'default' ? t.default : g.name) : '', icon: g?.icon ?? null, color: g?.color ?? '' },
+        nameEditable: !g || g.kind === 'normal',
+        allowNoIcon: true,
+        onSave: async (d) => {
+          setEditor(null);
+          if (g) await guard(() => call('updateGroup', g.id, { name: d.name, icon: d.icon, color: d.color }));
+          else await guard(() => call('createGroup', spaceId, d.name, d.color, d.icon));
+        },
+      }),
+    [guard, spaceId],
+  );
+
+
+  const createGroup = useCallback(() => editGroup(), [editGroup]);
 
   /** 「移到分组」子菜单：当前 Space 的分组 */
   const groupsMenu = useCallback(
@@ -392,11 +413,8 @@ export function App() {
           return guard(() => call('newTab', windowId, g.id));
         case 'keepAlive':
           return guard(() => call('setKeepAlive', 'group', [g.id], !g.keepAlive));
-        case 'rename': {
-          const r = await dialogs.form(t.rename, [{ key: 'name', label: t.newGroupName, initial: g.name, maxLength: 60 }]);
-          if (r?.name.trim()) await guard(() => call('updateGroup', g.id, { name: r.name.trim() }));
-          return;
-        }
+        case 'rename':
+          return editGroup(g);
         case 'delete':
           if (await dialogs.confirm(t.deleteGroupConfirm(g.name), true)) await guard(() => call('deleteGroup', g.id));
           return;
@@ -414,7 +432,7 @@ export function App() {
         }
       }
     },
-    [windowId, toast, guard, dialogs, rawGroups],
+    [windowId, toast, guard, dialogs, rawGroups, editGroup],
   );
 
   const groupMenu = useCallback(
@@ -434,7 +452,7 @@ export function App() {
             ]),
         { label: t.keepAlive, icon: <Zap size={13} />, checked: g.keepAlive, onSelect: run('keepAlive') },
         discardMenu('group', [g.id], g.discardMinutes, globalDiscard),
-        ...(g.kind === 'normal' ? [{ label: t.rename, icon: <PencilIcon size={13} />, onSelect: run('rename') }] : []),
+        { label: g.kind === 'normal' ? t.editGroup : t.editGroupFixed, icon: <PencilIcon size={13} />, onSelect: run('rename') },
         { separator: true, label: '' },
         ...(temp ? [{ label: t.clearTemp, icon: <Trash2 size={13} />, danger: true, onSelect: run('clearTemp') }] : []),
         ...(g.kind === 'normal' ? [{ label: t.deleteGroup, icon: <Trash2 size={13} />, danger: true, onSelect: run('delete') }] : []),
@@ -711,7 +729,7 @@ export function App() {
       <Toasts toasts={toasts} dismiss={dismiss} />
 
       {menu && <Menu {...menu} onClose={() => setMenu(null)} />}
-      {spaceEditor && <SpaceEditor space={spaceEditor.space} onSave={(d) => void saveSpace(d)} onClose={() => setSpaceEditor(null)} />}
+      {editor && <IconEditor {...editor} onClose={() => setEditor(null)} />}
     </div>
   );
   return TAB_MODE ? <div className="min-h-screen bg-zinc-100 dark:bg-zinc-950">{body}</div> : body;

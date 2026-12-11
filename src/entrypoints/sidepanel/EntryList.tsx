@@ -8,6 +8,7 @@ import { byOrder } from '../../core/order';
 import { t } from '../../i18n/zh';
 import { Favicon, IconBtn, cn } from '../../ui/primitives';
 import { type DropPos, dropPos, endDrag, getDrag, startDrag } from './dnd';
+import { SpaceIconView } from '../../ui/spaceIcons';
 
 export type Row =
   | { kind: 'group'; key: string; group: Group; count: number; openCount: number; sleepCount: number }
@@ -197,6 +198,7 @@ function GroupRow({ row, p, common, cls }: { row: Extract<Row, { kind: 'group' }
   const g = row.group;
   const name = g.kind === 'temp' ? t.temp : g.kind === 'default' ? t.default : g.name;
   const closed = row.count - row.openCount - row.sleepCount;
+  const color = g.color ? colorOf(g.color) : undefined;
   // 标题上直接放常用操作（图标 + 提示），不再收进「更多」；完整操作在右键菜单里
   const actions: { a: GroupAction; tip: string; icon: ReactNode; show: boolean; danger?: boolean; on?: boolean }[] = [
     { a: 'newtab', tip: t.newTabInGroup, icon: <Plus size={14} />, show: true },
@@ -205,7 +207,7 @@ function GroupRow({ row, p, common, cls }: { row: Extract<Row, { kind: 'group' }
     { a: 'open', tip: t.openGroup, icon: <Play size={13} />, show: g.kind !== 'temp' && closed > 0 },
     { a: 'close', tip: t.closeGroup, icon: <Power size={13} />, show: g.kind !== 'temp' && row.openCount + row.sleepCount > 0 },
     { a: 'keepAlive', tip: g.keepAlive ? t.keepAliveOff : t.keepAliveGroup, icon: <Zap size={13} />, show: true, on: g.keepAlive },
-    { a: 'rename', tip: t.rename, icon: <Pencil size={12} />, show: g.kind === 'normal' },
+    { a: 'rename', tip: g.kind === 'normal' ? t.editGroup : t.editGroupFixed, icon: <Pencil size={12} />, show: true },
     { a: 'clearTemp', tip: t.clearTemp, icon: <Trash2 size={13} />, show: g.kind === 'temp' && row.count > 0, danger: true },
     { a: 'delete', tip: t.deleteGroup, icon: <Trash2 size={13} />, show: g.kind === 'normal', danger: true },
   ];
@@ -223,8 +225,20 @@ function GroupRow({ row, p, common, cls }: { row: Extract<Row, { kind: 'group' }
     >
       <button className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-0.5 py-0.5 outline-none hover:text-zinc-900 focus-visible:ring-1 focus-visible:ring-indigo-400 dark:hover:text-zinc-100" onClick={() => p.onGroupAction('toggle', g)}>
         {g.collapsed ? <ChevronRight size={14} className="shrink-0" /> : <ChevronDown size={14} className="shrink-0" />}
-        {g.color && <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: colorOf(g.color) }} />}
-        <span className={cn('truncate', g.kind === 'temp' && 'italic')}>{name}</span>
+        {g.icon ? (
+          // 图标放在同色的淡底块上：emoji 自带颜色，不这样的话看不出分组颜色
+          <span
+            className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded"
+            style={color ? { background: color + '26' } : undefined}
+          >
+            <SpaceIconView icon={g.icon} color={color} size={12} />
+          </span>
+        ) : (
+          color && <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: color }} />
+        )}
+        <span className={cn('truncate', g.kind === 'temp' && 'italic')} style={color ? { color } : undefined}>
+          {name}
+        </span>
         {g.keepAlive && <Zap size={12} className="shrink-0 text-amber-500" />}
         {g.discardMinutes != null && (
           <span title={t.discardOwn(t.discardMinutes(g.discardMinutes))} className="inline-flex shrink-0">

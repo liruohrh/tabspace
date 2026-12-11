@@ -1,32 +1,44 @@
 import { Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
-import type { Space, SpaceIcon } from '../../core/model';
+import type { SpaceIcon } from '../../core/model';
 import { t } from '../../i18n/zh';
 import { Button, Dialog, cn } from '../../ui/primitives';
-import { EMOJI_GROUPS, LUCIDE_ICONS, SPACE_COLORS, SpaceIconView, iconOf, imageToIcon } from '../../ui/spaceIcons';
+import { colorOf } from './EntryList';
+import { EMOJI_GROUPS, LUCIDE_ICONS, SPACE_COLORS, SpaceIconView, imageToIcon } from '../../ui/spaceIcons';
 
-export interface SpaceDraft {
+export interface IconDraft {
   name: string;
-  icon: SpaceIcon;
+  icon: SpaceIcon | null;
   color: string;
 }
 
-/** 新建 / 编辑 Space：名称、图标（emoji / 图标库 / 自定义图片）、颜色 */
-export function SpaceEditor({ space, onSave, onClose }: { space?: Space; onSave(d: SpaceDraft): void; onClose(): void }) {
-  const [name, setName] = useState(space?.name ?? '');
-  const [icon, setIcon] = useState<SpaceIcon>(space ? iconOf(space) : { kind: 'emoji', value: '📁' });
-  const [color, setColor] = useState(space?.color ?? SPACE_COLORS[0]);
-  const [tab, setTab] = useState<'emoji' | 'lucide' | 'image'>(icon.kind);
+export interface IconEditorProps {
+  title: string;
+  initial: IconDraft;
+  /** 名称是否可改（临时区、默认分组的名字固定） */
+  nameEditable?: boolean;
+  /** 是否允许不使用图标（分组可以只用颜色圆点） */
+  allowNoIcon?: boolean;
+  onSave(d: IconDraft): void;
+  onClose(): void;
+}
+
+/** Space / 分组的编辑器：名称、图标（emoji / 图标库 / 自定义图片）、颜色 */
+export function IconEditor({ title, initial, nameEditable = true, allowNoIcon = false, onSave, onClose }: IconEditorProps) {
+  const [name, setName] = useState(initial.name);
+  const [icon, setIcon] = useState<SpaceIcon | null>(initial.icon);
+  const [color, setColor] = useState(colorOf(initial.color || SPACE_COLORS[0]));
+  const [tab, setTab] = useState<'emoji' | 'lucide' | 'image'>(icon?.kind ?? 'emoji');
   const [err, setErr] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
 
   const submit = () => {
-    if (!name.trim()) return setErr('请填写名称');
+    if (nameEditable && !name.trim()) return setErr('请填写名称');
     onSave({ name: name.trim(), icon, color });
   };
 
   return (
-    <Dialog open onClose={onClose} title={space ? t.editSpace : t.newSpace}>
+    <Dialog open onClose={onClose} title={title}>
       <form
         className="flex flex-col gap-3"
         onSubmit={(e) => {
@@ -36,19 +48,20 @@ export function SpaceEditor({ space, onSave, onClose }: { space?: Space; onSave(
       >
         <div className="flex items-center gap-2">
           <span className="flex h-9 w-9 items-center justify-center rounded-lg" style={{ background: color + '22' }}>
-            <SpaceIconView icon={icon} color={color} size={20} />
+            {icon ? <SpaceIconView icon={icon} color={color} size={20} /> : <span className="h-3 w-3 rounded-full" style={{ background: color }} />}
           </span>
           <input
-            autoFocus
-            aria-label={t.spaceName}
-            placeholder={t.spaceName}
+            autoFocus={nameEditable}
+            disabled={!nameEditable}
+            aria-label={t.nameLabel}
+            placeholder={t.nameLabel}
             maxLength={40}
             value={name}
             onChange={(e) => {
               setName(e.target.value);
               setErr('');
             }}
-            className="min-w-0 flex-1 rounded-md border border-zinc-300 bg-transparent px-2 py-1.5 text-[13px] outline-none focus:border-indigo-500 dark:border-zinc-600"
+            className="min-w-0 flex-1 rounded-md border border-zinc-300 bg-transparent px-2 py-1.5 text-[13px] outline-none focus:border-indigo-500 disabled:opacity-60 dark:border-zinc-600"
           />
         </div>
         {err && <div className="text-xs text-red-600">{err}</div>}
@@ -65,11 +78,21 @@ export function SpaceEditor({ space, onSave, onClose }: { space?: Space; onSave(
               type="button"
               key={k}
               onClick={() => setTab(k)}
-              className={cn('rounded-md px-2 py-1', tab === k ? 'bg-zinc-200 font-medium dark:bg-zinc-700' : 'text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800')}
+              className={cn('whitespace-nowrap rounded-md px-2 py-1', tab === k ? 'bg-zinc-200 font-medium dark:bg-zinc-700' : 'text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800')}
             >
               {l}
             </button>
           ))}
+          {allowNoIcon && (
+            <button
+              type="button"
+              title="不使用图标，只显示颜色圆点"
+              onClick={() => setIcon(null)}
+              className={cn('ml-auto whitespace-nowrap rounded-md px-2 py-1', icon === null ? 'bg-zinc-200 font-medium dark:bg-zinc-700' : 'text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800')}
+            >
+              无图标
+            </button>
+          )}
         </div>
 
         <div className="h-52 overflow-y-auto rounded-md border border-zinc-200 p-1.5 dark:border-zinc-700">
@@ -83,7 +106,7 @@ export function SpaceEditor({ space, onSave, onClose }: { space?: Space; onSave(
                       type="button"
                       key={e}
                       onClick={() => setIcon({ kind: 'emoji', value: e })}
-                      className={cn('flex h-8 items-center justify-center rounded text-lg hover:bg-zinc-100 dark:hover:bg-zinc-800', icon.kind === 'emoji' && icon.value === e && 'bg-indigo-100 ring-1 ring-indigo-400 dark:bg-indigo-900/50')}
+                      className={cn('flex h-8 items-center justify-center rounded text-lg hover:bg-zinc-100 dark:hover:bg-zinc-800', icon?.kind === 'emoji' && icon.value === e && 'bg-indigo-100 ring-1 ring-indigo-400 dark:bg-indigo-900/50')}
                     >
                       {e}
                     </button>
@@ -110,7 +133,7 @@ export function SpaceEditor({ space, onSave, onClose }: { space?: Space; onSave(
                   key={n}
                   title={n}
                   onClick={() => setIcon({ kind: 'lucide', value: n })}
-                  className={cn('flex h-8 items-center justify-center rounded hover:bg-zinc-100 dark:hover:bg-zinc-800', icon.kind === 'lucide' && icon.value === n && 'bg-indigo-100 ring-1 ring-indigo-400 dark:bg-indigo-900/50')}
+                  className={cn('flex h-8 items-center justify-center rounded hover:bg-zinc-100 dark:hover:bg-zinc-800', icon?.kind === 'lucide' && icon.value === n && 'bg-indigo-100 ring-1 ring-indigo-400 dark:bg-indigo-900/50')}
                 >
                   <C size={17} style={{ color }} />
                 </button>
@@ -119,7 +142,7 @@ export function SpaceEditor({ space, onSave, onClose }: { space?: Space; onSave(
           )}
           {tab === 'image' && (
             <div className="flex h-full flex-col items-center justify-center gap-3 text-xs text-zinc-500">
-              {icon.kind === 'image' && <img src={icon.value} alt="" className="h-16 w-16 rounded-lg object-cover" />}
+              {icon?.kind === 'image' && <img src={icon.value} alt="" className="h-16 w-16 rounded-lg object-cover" />}
               <Button type="button" onClick={() => fileRef.current?.click()}>
                 <Upload size={13} /> 选择图片
               </Button>

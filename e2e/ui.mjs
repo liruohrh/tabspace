@@ -96,6 +96,19 @@ try {
   await sleep(400);
   check(await panel.getByText('页面 alpha').isVisible(), '全部展开后条目重新显示');
 
+  // 新建分组：名称 + 图标 + 颜色
+  await panel.getByTitle('菜单').click();
+  await panel.locator('[data-menu]').getByText('新建分组').click();
+  await panel.getByLabel('名称', { exact: true }).fill('读书');
+  await panel.getByRole('button', { name: '📚' }).click();
+  await panel.getByRole('button', { name: '#10b981' }).click();
+  await panel.screenshot({ path: 'e2e/ui-group-editor.png' });
+  await panel.getByRole('button', { name: '确定' }).click();
+  await sleep(400);
+  const g = await panel.evaluate(() => chrome.runtime.sendMessage({ kind: 'cmd', name: 'exportData', args: [] }).then((r) => r.value.groups.find((x) => x.name === '读书')));
+  check(g?.icon?.value === '📚' && g.color === '#10b981', '新建分组保存了图标和颜色');
+  check(await panel.locator('button:has-text("读书")').getByText('📚').isVisible(), '分组标题显示图标');
+
   // 📌留下（hover 按钮）
   const row = panel.locator('div[title^="页面 beta"]');
   await row.hover();
@@ -120,7 +133,7 @@ try {
   // 新建 Space（≡ 菜单 → 新建 Space → 图标编辑器），并切换：首次询问弹窗
   await panel.getByTitle('菜单').click();
   await panel.getByText('新建 Space').click();
-  await panel.getByLabel('Space 名称').fill('个人');
+  await panel.getByLabel('名称', { exact: true }).fill('个人');
   await panel.getByRole('button', { name: '图标' }).click();
   await panel.getByTitle('Gamepad2').click();
   await panel.getByRole('button', { name: '#ec4899' }).click();

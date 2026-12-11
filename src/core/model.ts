@@ -23,7 +23,10 @@ export interface Group {
   spaceId: Id;
   kind: GroupKind;
   name: string;
+  /** 颜色：色值，或 Chrome 原生分组的颜色名（导入时） */
   color: string;
+  /** 图标；不设置时显示颜色圆点 */
+  icon?: SpaceIcon | null;
   order: string;
   keepAlive: boolean;
   /** 单独的自动休眠时间（分钟）；未设置 = 跟随上一级（条目 → 分组 → 全局） */
