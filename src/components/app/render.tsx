@@ -22,7 +22,8 @@ export function renderPage(node: ReactNode, { scroll = false, toaster }: { scrol
         <DialogHost>
           {node}
           <TipLayer />
-          <Toaster {...toaster} />
+          {/* 撤销提示要留够时间：6 秒（sonner 默认 4 秒） */}
+          <Toaster duration={6000} {...toaster} />
         </DialogHost>
       </MotionConfig>
     </StrictMode>,
