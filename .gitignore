@@ -5,3 +5,4 @@ e2e/*.png
 *.log
 .bridge-token
 .DS_Store
+e2e/themes/

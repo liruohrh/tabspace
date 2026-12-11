@@ -11,7 +11,7 @@
     "compile": "tsc --noEmit",
     "test": "vitest run",
     "postinstall": "wxt prepare",
-    "e2e": "wxt build && node e2e/smoke.mjs && node e2e/ui.mjs && node e2e/bridge.mjs && node e2e/uitab.mjs",
+    "e2e": "wxt build && node e2e/smoke.mjs && node e2e/ui.mjs && node e2e/bridge.mjs && node e2e/uitab.mjs && node e2e/themes.mjs",
     "check": "tsc --noEmit && vitest run",
     "bridge": "node tools/bridge.mjs",
     "icons": "node tools/gen-icons.mjs",
