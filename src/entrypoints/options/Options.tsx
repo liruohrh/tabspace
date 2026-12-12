@@ -3,6 +3,7 @@ import { motion } from 'motion/react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useDialogs } from '@/components/app/dialogs';
+import { SpaceIconView } from '@/components/app/space-icon';
 import { ChoiceSelect, NumberField, SettingRow } from '@/components/app/setting-row';
 import { ColorModeTabs, ThemePicker } from '@/components/app/theme-picker';
 import { spring } from '@/components/motion/springs';
@@ -13,9 +14,13 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Separator } from '@/components/ui/separator';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
+import type { Space } from '@/core/model';
+import { db } from '@/core/db';
 import { type LinkImportData, parseOneTabHtml } from '@/core/linkImport';
+import { sortSpaces } from '@/core/order';
 import { call } from '@/core/messages';
 import { type FirstAskKey, type Settings, type SortMode, loadSettings, replaceSettings, saveSettings } from '@/core/settings';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { useSettings } from '@/hooks/useSettings';
 import { t } from '@/i18n/zh';
 import { cn } from '@/lib/utils';
@@ -119,6 +124,8 @@ export function Options() {
   /** 侧边栏当前在哪一边：Chrome 140+ 才能读取，插件无法修改，只能引导到 Chrome 设置 */
   const [side, setSide] = useState<'left' | 'right' | 'unknown'>('unknown');
   const fileRef = useRef<HTMLInputElement>(null);
+  const spaces = useLiveQuery(() => db.spaces.toArray(), []) ?? [];
+  const pinnedSpaces = sortSpaces(spaces, s?.spaceSort ?? 'custom');
   const scope = useRef<HTMLDivElement>(null);
   const active = useScrollSpy(!!s);
   usePageEntrance(scope, [!!s]);
@@ -208,6 +215,12 @@ export function Options() {
     } else toast.success('已导入设置');
   };
 
+  const togglePin = async (sp: Space) => {
+    if (!s) return;
+    if (!sp.pinned && spaces.filter((x) => x.pinned).length >= s.spaceBarFixedMax) return void toast.error(t.pinLimit(s.spaceBarFixedMax));
+    await call('updateSpace', sp.id, { pinned: !sp.pinned });
+  };
+
   const togglePalette = async (on: boolean) => {
     if (on) {
       const granted = await chrome.permissions.request({ origins: ['<all_urls>'] });
@@ -273,6 +286,38 @@ export function Options() {
                 onChange={(v) => set({ spaceBarLabel: v ?? 'name' })}
               />
             </SettingRow>
+            <SettingRow
+              label="Space 栏布局"
+              hint="滚动：所有 Space 横向排列，放不下时用滚轮或触控板滚动。固定：只显示固定的 Space（没固定过时先显示前几个），其余收进右侧「更多」。两种布局右侧都有「更多」，可以搜索、切换所有 Space，也能新建。"
+            >
+              <ChoiceSelect
+                value={s.spaceBarLayout}
+                options={[
+                  ['scroll', '横向滚动'],
+                  ['fixed', '固定显示'],
+                ]}
+                onChange={(v) => set({ spaceBarLayout: v ?? 'scroll' })}
+              />
+            </SettingRow>
+            <SettingRow label="固定显示数量上限" hint="固定布局最多显示几个 Space；超出的仍可以在「更多」里找到。">
+              <NumberField value={s.spaceBarFixedMax} onChange={(v) => set({ spaceBarFixedMax: Math.min(9, Math.max(1, v)) })} suffix="个" />
+            </SettingRow>
+            <div className="py-3">
+              <div className="text-[13px] font-medium">固定的 Space</div>
+              <div className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                固定布局里显示在 Space 栏上。也可以直接在 Space 图标的右键菜单，或 Space 栏右侧「更多」里点图钉切换。
+              </div>
+              <div className="mt-2 flex flex-col gap-1">
+                {pinnedSpaces.map((sp) => (
+                  <div key={sp.id} className="flex items-center gap-2 rounded-md border border-border/60 px-2 py-1.5">
+                    <SpaceIconView space={sp} size={16} />
+                    <span className="min-w-0 flex-1 truncate text-[13px]">{sp.name}</span>
+                    <Switch checked={!!sp.pinned} onCheckedChange={() => void togglePin(sp)} />
+                  </div>
+                ))}
+                {!pinnedSpaces.length && <div className="text-xs text-muted-foreground">还没有 Space。</div>}
+              </div>
+            </div>
             <SettingRow
               label="长列表虚拟滚动"
               hint="默认关闭：所有条目都渲染，拖拽时其他条目会平滑让位，也能用键盘拖拽。条目上万、觉得卡时再开启：只渲染看得见的行，拖拽改用浏览器原生方式（没有让位动画）。"

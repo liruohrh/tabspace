@@ -14,11 +14,17 @@ export default defineBackground({
     let settings: Settings = DEFAULT_SETTINGS;
     const settingsReady = loadSettings().then((s) => (settings = s));
     onSettingsChanged((s) => {
-      const prevMode = settings.uiMode;
+      const prev = settings;
       settings = s;
-      if (s.uiMode !== prevMode) void applyUiMode(s, prevMode);
+      if (s.uiMode !== prev.uiMode) void applyUiMode(s, prev.uiMode);
       void syncPaletteRegistration(s.paletteEnabled);
       bridge.sync(s);
+      // 排序设置变了：Chrome 标签栏的顺序也要重新排一遍
+      if (s.spaceSort !== prev.spaceSort || s.groupSort !== prev.groupSort || s.entrySort !== prev.entrySort || s.tempPosition !== prev.tempPosition) {
+        void chrome.tabs.query({}).then((tabs) => {
+          for (const wid of new Set(tabs.filter((t) => !t.incognito).map((t) => t.windowId))) void engine.run(() => engine.syncOrder(wid));
+        });
+      }
     });
 
     const timers = new Map<number, ReturnType<typeof setTimeout>>();

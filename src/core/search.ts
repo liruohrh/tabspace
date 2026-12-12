@@ -1,5 +1,5 @@
 import MiniSearch from 'minisearch';
-import type { Entry } from './model';
+import type { Entry, Group, Space } from './model';
 import { NO_TAB } from './model';
 
 export interface SearchHit {
@@ -59,4 +59,52 @@ export function searchEntries(
   hits.sort((a, b) => b.score - a.score);
   if (opts.limit) hits = hits.slice(0, opts.limit);
   return hits;
+}
+
+
+/** 侧边栏搜索框的一条结果：Space、分组或条目（顺序就是显示优先级） */
+export type SearchPick = { kind: 'space'; space: Space } | { kind: 'group'; group: Group; space: Space } | { kind: 'entry'; entry: Entry };
+
+/** 名称匹配打分：完全相同 > 开头 > 包含；不匹配返回 0 */
+function nameScore(name: string, q: string): number {
+  const n = name.trim().toLowerCase();
+  if (!n) return 0;
+  if (n === q) return 3;
+  if (n.startsWith(q)) return 2;
+  if (n.includes(q)) return 1;
+  return 0;
+}
+
+/**
+ * 搜索框：Space、分组、条目一起搜，结果按 Space > 分组 > 条目排序。
+ * Space / 分组按名称模糊匹配（开头、包含），条目沿用 searchEntries（标题 + 网址，带加权和容错）。
+ */
+export function searchAll(
+  spaces: Space[],
+  groups: Group[],
+  entries: Entry[],
+  query: string,
+  opts: { currentSpaceId?: string; limit?: number } = {},
+): SearchPick[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const spaceById = new Map(spaces.map((s) => [s.id, s]));
+  const spaceHits = spaces
+    .map((space) => ({ space, score: nameScore(space.name, q) }))
+    .filter((h) => h.score > 0)
+    .sort((a, b) => b.score - a.score || a.space.name.localeCompare(b.space.name, 'zh-CN'))
+    .map((h) => ({ kind: 'space' as const, space: h.space }));
+  const groupHits = groups
+    .map((group) => {
+      const space = spaceById.get(group.spaceId);
+      return space ? { group, space, score: nameScore(group.name, q) } : null;
+    })
+    .filter((h): h is { group: Group; space: Space; score: number } => !!h && h.score > 0)
+    .sort((a, b) => b.score - a.score || a.group.name.localeCompare(b.group.name, 'zh-CN'))
+    .map((h) => ({ kind: 'group' as const, group: h.group, space: h.space }));
+  const entryHits = searchEntries(entries, query, { currentSpaceId: opts.currentSpaceId, limit: opts.limit ?? 100 }).map((h) => ({
+    kind: 'entry' as const,
+    entry: h.entry,
+  }));
+  return [...spaceHits, ...groupHits, ...entryHits];
 }

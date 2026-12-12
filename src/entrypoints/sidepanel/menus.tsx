@@ -181,14 +181,25 @@ export function usePanelMenus({ settings, windowId, activeTabId, data, actions, 
   );
 
   const spaceMenu = useCallback(
-    (ev: React.MouseEvent, s: Space) =>
+    (ev: React.MouseEvent, s: Space) => {
+      const maxPinned = settings?.spaceBarFixedMax ?? 5;
+      const pinned = spaces.filter((x) => x.pinned).length;
+      const full = pinned >= maxPinned;
       openMenu({ ...at(ev), y: ev.clientY + 4 }, [
         { label: t.editSpace, icon: <Pencil />, onSelect: () => actions.editSpace(s) },
+        {
+          label: s.pinned ? t.unpinFromBar : full ? t.pinLimit(maxPinned) : t.pinToBar,
+          icon: <Pin />,
+          checked: !!s.pinned,
+          disabled: !s.pinned && full,
+          onSelect: () => void actions.setSpacePinned(s, !s.pinned),
+        },
         { label: t.keepAlive, icon: <Zap />, checked: s.keepAlive, onSelect: () => void guard(() => call('setKeepAlive', 'space', [s.id], !s.keepAlive)) },
         SEP,
         { label: t.deleteSpace, icon: <Trash2 />, danger: true, disabled: spaces.length <= 1, onSelect: () => void actions.deleteSpace(s) },
-      ]),
-    [actions, spaces.length, openMenu],
+      ]);
+    },
+    [actions, settings, spaces, openMenu],
   );
 
   /** 「外观 ▸」：配色主题 + 明暗；切换时从菜单位置扩散揭示 */

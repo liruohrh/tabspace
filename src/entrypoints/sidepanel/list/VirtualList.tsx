@@ -28,6 +28,10 @@ export const VirtualEntryList = forwardRef<EntryListHandle, EntryListProps>(func
       const i = rows.findIndex((r) => r.kind === 'entry' && r.entry.id === id);
       if (i >= 0) v.scrollToIndex(i, { align: 'auto' });
     },
+    scrollToGroup(id) {
+      const i = rows.findIndex((r) => r.kind === 'group' && r.group.id === id);
+      if (i >= 0) v.scrollToIndex(i, { align: 'auto' });
+    },
   }));
 
   /** 条目放到某行之后时的 beforeEntryId（基于完整分组顺序，而不是过滤后的） */

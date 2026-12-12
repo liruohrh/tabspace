@@ -1,6 +1,6 @@
 /** 界面文案（中文）。以后加英文只需新增同结构的字典。 */
 export const zh = {
-  search: '搜索所有条目…',
+  search: '搜索 Space、分组、条目…',
   onlyOpen: '只看已打开',
   showAll: '显示全部',
   menu: '更多',
@@ -73,6 +73,13 @@ export const zh = {
   deleteForever: '彻底删除',
   clearAll: '全部清空',
   newSpace: '新建 Space',
+  allSpaces: '所有 Space（搜索、固定、新建）',
+  searchSpaces: '搜索 Space…',
+  noMatchingSpace: '没有匹配的 Space',
+  pinToBar: '固定显示在 Space 栏',
+  unpinFromBar: '取消固定',
+  pinnedCount: (n: number, max: number) => `已固定 ${n}/${max} 个`,
+  pinLimit: (n: number) => `最多固定 ${n} 个 Space，可在设置里调整`,
   spaceName: 'Space 名称',
   nameLabel: '名称',
   appearance: '外观',
@@ -80,7 +87,6 @@ export const zh = {
   loading: '加载中…',
   clearSearch: '清空搜索',
   emptyRemovedHint: '移除的条目会在这里保留一段时间，可以随时恢复。',
-  noResultsHint: '试试网址里的词，或者换个关键字。',
   importLinks: {
     done: (spaces: number, groups: number, entries: number, skipped: number) =>
       `已导入：新增 ${spaces} 个 Space、${groups} 个分组，${entries} 个链接${skipped ? `，跳过 ${skipped} 个重复链接` : ''}`,
@@ -96,7 +102,12 @@ export const zh = {
   selectedN: (n: number) => `已选 ${n} 项`,
   /** 多选条：数字单独做滚动动画，所以拆成前后两段 */
   selectedParts: ['已选', '项'] as const,
-  noResults: '没有匹配的条目',
+  noResults: '没有匹配的结果',
+  noResultsHint: '试试 Space、分组名称，或者网址里的词。',
+  resultSpaces: 'Space',
+  resultGroups: '分组',
+  resultEntries: '标签页',
+  searchCountSpace: (n: number) => `${n} 个条目`,
   emptyGroup: '空',
   dupExists: '已存在相同网址的条目',
   dupJump: '跳到已有',

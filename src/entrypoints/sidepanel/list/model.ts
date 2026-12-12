@@ -14,6 +14,7 @@ export type EntryAction = 'keep' | 'close' | 'remove';
 
 export interface EntryListHandle {
   scrollToEntry(id: string): void;
+  scrollToGroup(id: string): void;
 }
 
 /** 两种列表实现共用的属性 */

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { computeMoves, desiredWindowOrder, sortConfigOf, sortEntries, sortGroups, sortSpaces } from './order';
 import { effectiveDiscardMinutes, explainReclaim, isKeepAlive, matchKeepAliveRule, planReclaim, sleepCountdowns, urlKey } from './policy';
 import { matchTabs } from './reconcile';
-import { searchEntries } from './search';
+import { searchAll, searchEntries } from './search';
 import { DEFAULT_SETTINGS, normalizeSettings } from './settings';
 import type { Entry, Group, Space } from './model';
 
@@ -49,29 +49,29 @@ describe('settings', () => {
   });
 });
 
-describe('排序', () => {
-  const space = (id: string, name: string, order: string, lastUsedAt = 0): Space => ({
-    id,
-    name,
-    emoji: '📁',
-    color: '#000',
-    order,
-    keepAlive: false,
-    createdAt: 0,
-    lastUsedAt,
-  });
-  const group = (id: string, kind: Group['kind'], name: string, order: string, lastUsedAt = 0): Group => ({
-    id,
-    spaceId: 's',
-    kind,
-    name,
-    color: '',
-    order,
-    keepAlive: false,
-    collapsed: false,
-    lastUsedAt,
-  });
+const space = (id: string, name: string, order: string, lastUsedAt = 0): Space => ({
+  id,
+  name,
+  emoji: '📁',
+  color: '#000',
+  order,
+  keepAlive: false,
+  createdAt: 0,
+  lastUsedAt,
+});
+const group = (id: string, kind: Group['kind'], name: string, order: string, lastUsedAt = 0, spaceId = 's'): Group => ({
+  id,
+  spaceId,
+  kind,
+  name,
+  color: '',
+  order,
+  keepAlive: false,
+  collapsed: false,
+  lastUsedAt,
+});
 
+describe('排序', () => {
   it('排序设置做合法化：固定数量 1–9，未知排序回到自定义', () => {
     expect(normalizeSettings({})).toMatchObject({ spaceSort: 'custom', groupSort: 'custom', entrySort: 'custom', spaceBarLayout: 'scroll', spaceBarFixedMax: 5 });
     expect(normalizeSettings({ spaceBarLayout: 'fixed', spaceBarFixedMax: 0, spaceSort: 'name' })).toMatchObject({ spaceBarLayout: 'fixed', spaceBarFixedMax: 1, spaceSort: 'name' });
@@ -103,6 +103,24 @@ describe('排序', () => {
       entry({ id: 'e3', spaceId: 's2', groupId: 'g2', title: 'x', order: 'a0' }),
     ];
     expect(desiredWindowOrder(entries, groups, spaces, sortConfigOf(s)).map((e) => e.id)).toEqual(['e2', 'e1', 'e3']);
+  });
+});
+
+describe('searchAll', () => {
+  const spaces = [space('s1', '读书', 'a0'), space('s2', '工作', 'a1')];
+  const groups = [group('g1', 'normal', '读书笔记', 'a0', 0, 's1'), group('g2', 'normal', '工作安排', 'a0', 0, 's2')];
+  const entries = [entry({ id: 'e1', spaceId: 's1', groupId: 'g1', title: '读书方法', url: 'https://example.com/read' })];
+
+  it('结果按 Space、分组、条目排序', () => {
+    const hits = searchAll(spaces, groups, entries, '读书', { currentSpaceId: 's1' });
+    expect(hits.map((h) => h.kind)).toEqual(['space', 'group', 'entry']);
+    expect(hits[0].kind === 'space' && hits[0].space.name).toBe('读书');
+    expect(hits[1].kind === 'group' && hits[1].group.name).toBe('读书笔记');
+    expect(hits[2].kind === 'entry' && hits[2].entry.id).toBe('e1');
+  });
+  it('按名称开头匹配，空查询没有结果', () => {
+    expect(searchAll(spaces, groups, entries, '工作').map((h) => h.kind)).toEqual(['space', 'group']);
+    expect(searchAll(spaces, groups, entries, '   ')).toEqual([]);
   });
 });
 

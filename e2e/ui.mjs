@@ -51,11 +51,11 @@ try {
   }
 
   // 搜索
-  await panel.getByPlaceholder('搜索所有条目…').fill('gam');
+  await panel.getByPlaceholder('搜索 Space、分组、条目…').fill('gam');
   await sleep(300);
   check(await panel.getByText('页面 gamma').isVisible(), '搜索 “gam” 命中 gamma');
   check(!(await panel.getByText('页面 alpha').isVisible()), '搜索结果不含 alpha');
-  await panel.getByPlaceholder('搜索所有条目…').press('Escape');
+  await panel.getByPlaceholder('搜索 Space、分组、条目…').press('Escape');
   await sleep(200);
 
   // 右键菜单
@@ -312,6 +312,92 @@ try {
   check(bs4.left > 0, `触控板左右滑也滚 Space 栏（0 → ${Math.round(bs4.left)}）`);
   check((await currentSpace()) === '默认', '左右滑 Space 栏只滚动、不切换 Space');
   await panel.screenshot({ path: 'e2e/ui-spacebar-scroll.png' });
+
+  // 固定布局：只显示固定的 Space，右侧「更多」可以搜索、切换、开关固定
+  const setSettings = (patch) =>
+    panel.evaluate((p) => chrome.storage.sync.get('settings').then((r) => chrome.storage.sync.set({ settings: { ...r.settings, ...p } })), patch);
+  const headerSpace = () => panel.locator('span[data-tip="双击编辑 Space"]').innerText();
+  await panel.evaluate(async () => {
+    const cmd = (name, args) => chrome.runtime.sendMessage({ kind: 'cmd', name, args });
+    const spaces = (await cmd('exportData', [])).value.spaces;
+    for (const n of ['阅读收藏', '影音娱乐']) await cmd('updateSpace', [spaces.find((s) => s.name === n).id, { pinned: true }]);
+  });
+  await setSettings({ spaceBarLayout: 'fixed', spaceBarFixedMax: 5 });
+  await sleep(500);
+  check((await panel.locator('[data-testid="space-bar"] [data-space-id]').count()) === 2, '固定布局只显示固定的 2 个 Space');
+  check((await headerSpace()) === '默认' && (await panel.locator('[data-testid="space-bar"] [data-space-id]').count()) === 2, '没固定的当前 Space 不占栏里的位置');
+  await panel.getByRole('button', { name: '所有 Space（搜索、固定、新建）' }).click();
+  await sleep(300);
+  const pop = panel.locator('[data-slot="popover-content"]');
+  check(await pop.getByPlaceholder('搜索 Space…').isVisible(), '「更多」面板可以搜索 Space');
+  await pop.getByPlaceholder('搜索 Space…').fill('影音');
+  await sleep(300);
+  check((await pop.locator('[data-space-id]').count()) === 1, '「更多」里按名字过滤 Space');
+  await pop.locator('[data-space-id]').first().locator('button').first().click();
+  await sleep(800);
+  check((await headerSpace()) === '影音娱乐', '从「更多」里切换 Space');
+  await panel.getByRole('button', { name: '所有 Space（搜索、固定、新建）' }).click();
+  await sleep(300);
+  const pop2 = panel.locator('[data-slot="popover-content"]');
+  await pop2.locator('[data-space-id]').filter({ hasText: '影音娱乐' }).getByRole('button', { name: '取消固定' }).click();
+  await sleep(500);
+  check((await panel.locator('[data-testid="space-bar"] [data-space-id]').count()) === 1, '「更多」里取消固定后栏里少一个');
+  // 切回默认并恢复滚动布局
+  await pop2.locator('[data-space-id]').filter({ hasText: '默认' }).locator('button').first().click();
+  await sleep(800);
+  check((await headerSpace()) === '默认', '从「更多」切回默认 Space');
+  await setSettings({ spaceBarLayout: 'scroll' });
+  await sleep(400);
+  check((await panel.locator('[data-testid="space-bar"] [data-space-id]').count()) === 7, '滚动布局显示全部 7 个 Space');
+
+  // Space 按名称排序（中文按拼音）
+  await setSettings({ spaceSort: 'name' });
+  await sleep(400);
+  const nameOrder = await panel.$$eval('[data-testid="space-bar"] [data-space-id]', (els) => els.map((el) => el.getAttribute('aria-label').split('（')[0]));
+  check(nameOrder[0] === '个人' && nameOrder.at(-1) === '阅读收藏', `Space 栏按名称排序（${nameOrder.join(' / ')}）`);
+  await setSettings({ spaceSort: 'custom' });
+  await sleep(400);
+
+  // 分组按名称排序：临时区、默认分组位置不变，只排普通分组
+  await panel.evaluate(async () => {
+    const cmd = (name, args) => chrome.runtime.sendMessage({ kind: 'cmd', name, args });
+    const def = (await cmd('exportData', [])).value.spaces.find((s) => s.name === '默认');
+    await cmd('createGroup', [def.id, '乙组']);
+    await cmd('createGroup', [def.id, '甲组']);
+  });
+  await setSettings({ groupSort: 'name' });
+  await sleep(500);
+  const groupNames = await panel.$$eval('button[aria-expanded] span.truncate', (els) => els.map((e) => e.textContent));
+  check(groupNames.slice(0, 2).join(',') === '临时,默认' && groupNames.slice(2).join(',') === '读书,甲组,乙组', `分组按名称排序（${groupNames.join(' / ')}）`);
+  await setSettings({ groupSort: 'custom' });
+  await sleep(400);
+
+  // 搜索：Space、分组、标签页一起搜，结果按 Space > 分组 > 标签页
+  await panel.evaluate(async () => {
+    const cmd = (name, args) => chrome.runtime.sendMessage({ kind: 'cmd', name, args });
+    const spaceId = await cmd('createSpace', ['页面', '📄']);
+    const def = (await cmd('exportData', [])).value.spaces.find((s) => s.name === '默认');
+    await cmd('createGroup', [def.id, '页面']);
+    await cmd('switchSpace', [(await chrome.windows.getCurrent()).id, spaceId, { activate: false }]);
+  });
+  await sleep(800);
+  const searchBox = panel.getByPlaceholder('搜索 Space、分组、条目…');
+  const kinds = () => panel.$$eval('[data-search-kind]', (els) => els.map((e) => e.dataset.searchKind));
+  await searchBox.fill('页面');
+  await sleep(300);
+  const searchKinds = await kinds();
+  check(searchKinds[0] === 'space' && searchKinds[1] === 'group' && searchKinds[2] === 'entry', `搜索结果按 Space > 分组 > 标签页排序（${searchKinds.join(' / ')}）`);
+  await panel.screenshot({ path: 'e2e/ui-search-all.png' });
+  await panel.locator('[data-search-kind="group"]').first().click();
+  await sleep(1000);
+  check((await headerSpace()) === '默认', '点分组结果会切到它所在的 Space');
+  check(await panel.getByText('页面').first().isVisible(), '分组结果跳到分组');
+  await searchBox.fill('页面');
+  await sleep(300);
+  await panel.locator('[data-search-kind="space"]').first().click();
+  await sleep(800);
+  check((await headerSpace()) === '页面', '点 Space 结果切到该 Space');
+  await setSettings({ spaceSort: 'custom', groupSort: 'custom', entrySort: 'custom', spaceBarLayout: 'scroll' });
 
   // 帮助页
   const help = await ctx.newPage();

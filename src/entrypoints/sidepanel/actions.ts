@@ -170,6 +170,18 @@ export function usePanelActions({ settings, windowId, data, dialogs, openEditor,
     [dialogs],
   );
 
+  /** 固定 / 取消固定到 Space 栏（fixed 布局显示固定的那几个） */
+  const setSpacePinned = useCallback(
+    async (s: Space, pinned: boolean) => {
+      if (pinned && settings && spaces.filter((x) => x.pinned).length >= settings.spaceBarFixedMax) {
+        toast.error(t.pinLimit(settings.spaceBarFixedMax));
+        return;
+      }
+      await guard(() => call('updateSpace', s.id, { pinned }));
+    },
+    [settings, spaces],
+  );
+
   const mergeDuplicates = useCallback(
     () =>
       guard(async () => {
@@ -180,7 +192,7 @@ export function usePanelActions({ settings, windowId, data, dialogs, openEditor,
     [spaceId],
   );
 
-  return { removeWithUndo, switchSpace, openEntry, entryAction, moveEntries, moveToSpace, editSpace, editGroup, groupAction, deleteSpace, mergeDuplicates };
+  return { removeWithUndo, switchSpace, openEntry, entryAction, moveEntries, moveToSpace, editSpace, editGroup, groupAction, deleteSpace, setSpacePinned, mergeDuplicates };
 }
 
 export type PanelActions = ReturnType<typeof usePanelActions>;

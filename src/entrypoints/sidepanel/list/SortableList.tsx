@@ -31,6 +31,9 @@ export const SortableEntryList = forwardRef<EntryListHandle, EntryListProps>(fun
       // 注意：scrollIntoView 在新版 Chrome 里返回 Promise，这里不能把它当返回值
       scrollRef.current?.querySelector(`[data-row="e:${window.CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
     },
+    scrollToGroup(id) {
+      scrollRef.current?.querySelector(`[data-row="g:${window.CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
+    },
   }));
 
   const dragIds = (row: Row) => (row.kind === 'entry' ? (p.selected.has(row.entry.id) ? [...p.selected] : [row.entry.id]) : []);

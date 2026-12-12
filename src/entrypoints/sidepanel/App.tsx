@@ -7,7 +7,8 @@ import { usePointMenu } from '@/components/app/point-menu';
 import { ease } from '@/components/motion/springs';
 import { Skeleton } from '@/components/ui/skeleton';
 import { call } from '@/core/messages';
-import type { Entry } from '@/core/model';
+import type { SearchPick } from '@/core/search';
+import type { Entry, Group } from '@/core/model';
 import { useSettings } from '@/hooks/useSettings';
 import { cn } from '@/lib/utils';
 import { guard, usePanelActions } from './actions';
@@ -54,7 +55,7 @@ export function App() {
   const [editor, setEditor] = useState<Omit<IconEditorProps, 'onClose'> | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<EntryListHandle>(null);
-  const resultsRef = useRef<Entry[]>([]);
+  const resultsRef = useRef<SearchPick[]>([]);
   const searching = query.trim().length > 0;
   useEffect(() => {
     localStorage.setItem('onlyOpen', onlyOpen ? '1' : '0');
@@ -91,6 +92,39 @@ export function App() {
     openMenu: menu.open,
     showRemoved: () => setView('removed'),
   });
+  /** 搜索结果：Space 切过去；分组切到它所在的 Space、展开并滚过去；条目打开 */
+  const pickSearch = useCallback(
+    (item: SearchPick) => {
+      if (item.kind === 'entry') {
+        actions.openEntry(item.entry);
+        setQuery('');
+        return;
+      }
+      setView('list');
+      if (item.kind === 'space') {
+        void actions.switchSpace(item.space.id);
+        return;
+      }
+      setQuery('');
+      pendingGroup.current = item.group.id;
+      void (async () => {
+        if (item.group.spaceId !== spaceId) await actions.switchSpace(item.group.spaceId);
+        await guard(() => call('updateGroup', item.group.id, { collapsed: false }));
+      })();
+    },
+    [actions, spaceId],
+  );
+
+  // 从搜索结果跳到分组：等切完 Space、列表渲染出来后再滚过去
+  const pendingGroup = useRef<string | null>(null);
+  useEffect(() => {
+    const id = pendingGroup.current;
+    if (!id || view !== 'list' || query || !groups.some((g) => g.id === id)) return;
+    pendingGroup.current = null;
+    const timer = window.setTimeout(() => listRef.current?.scrollToGroup(id), 60);
+    return () => clearTimeout(timer);
+  }, [groups, spaceId, query, view]);
+
   const focusSearch = useCallback(() => {
     setView('list');
     searchRef.current?.focus();
@@ -153,6 +187,9 @@ export function App() {
             void guard(() => call('reorderSpace', id, before));
           }}
           canReorder={settings.spaceSort === 'custom'}
+          layout={settings.spaceBarLayout}
+          maxPinned={settings.spaceBarFixedMax}
+          onSetPinned={(s, pinned) => void actions.setSpacePinned(s, pinned)}
           label={settings.spaceBarLabel}
         />
       )}
@@ -185,10 +222,7 @@ export function App() {
             setCursor((c) => Math.max(c - 1, 0));
           } else if (e.key === 'Enter') {
             const hit = resultsRef.current[cursor];
-            if (hit) {
-              actions.openEntry(hit);
-              setQuery('');
-            }
+            if (hit) pickSearch(hit);
           }
         }}
         anyExpanded={rawGroups.some((g) => !g.collapsed)}
@@ -222,15 +256,15 @@ export function App() {
               <SearchResults
                 query={query}
                 entries={data.allEntries}
+                groups={data.allGroups}
                 spaces={spaces}
                 currentSpaceId={spaceId}
                 cursor={cursor}
                 setCursor={setCursor}
                 resultsRef={resultsRef}
-                onOpen={(e) => {
-                  actions.openEntry(e);
-                  setQuery('');
-                }}
+                onPickSpace={(s) => pickSearch({ kind: 'space', space: s })}
+                onPickGroup={(g) => pickSearch({ kind: 'group', group: g, space: spaces.find((s) => s.id === g.spaceId)! })}
+                onOpen={(e) => pickSearch({ kind: 'entry', entry: e })}
                 onMenu={menus.entryMenu}
               />
             ) : (
