@@ -89,6 +89,9 @@ export function SpaceBar(p: Props) {
   // 固定的 Space（没固定过时先显示前几个，固定布局不会空着）
   const pinned = p.spaces.filter((s) => s.pinned);
   const shown = fixedLayout ? (pinned.length ? pinned : p.spaces).slice(0, Math.max(1, p.maxPinned)) : p.spaces;
+  // 固定布局是多行网格：名字占地方，列数少一点；只显示图标时可以多排几列
+  const labelMode = p.label ?? 'name';
+  const gridCols = labelMode === 'name' ? 'grid-cols-3' : 'grid-cols-4';
 
   const spaceButton = (s: Space, i: number) => {
     const cur = s.id === p.currentId;
@@ -136,8 +139,8 @@ export function SpaceBar(p: Props) {
             data-tip={tip}
             className={cn(
               'relative flex h-9 items-center justify-center rounded-lg outline-none transition-[opacity,background-color,scale] duration-150 focus-visible:ring-2 focus-visible:ring-ring/60 active:scale-95',
-              fixedLayout ? 'min-w-0 flex-1' : 'shrink-0',
-              label ? (fixedLayout ? 'min-w-0 gap-1 px-1.5' : 'max-w-[9rem] gap-1 px-2') : fixedLayout ? 'min-w-9' : 'w-9',
+              fixedLayout ? 'w-full min-w-0' : 'shrink-0',
+              label ? (fixedLayout ? 'min-w-0 gap-1 px-1.5' : 'max-w-[9rem] gap-1 px-2') : fixedLayout ? 'min-w-0' : 'w-9',
               !cur && 'opacity-60 hover:bg-muted hover:opacity-100',
               (over === s.id || kitOver) && 'opacity-100 ring-2 ring-primary',
             )}
@@ -162,44 +165,62 @@ export function SpaceBar(p: Props) {
     );
   };
 
-  return (
-    <div ref={barRef} className="flex shrink-0 items-center gap-1 px-2 pt-2">
-      {fixedLayout ? (
-        <div data-testid="space-bar" className="flex min-w-0 flex-1 items-center gap-1">
-          {shown.map(spaceButton)}
-        </div>
-      ) : (
-        <motion.div
-          layoutScroll
-          ref={scrollRef}
-          data-testid="space-bar"
-          onWheel={onWheel}
-          className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
-        >
-          {shown.map(spaceButton)}
-        </motion.div>
-      )}
-      <IconButton label={t.newSpace} size="icon-sm" onClick={p.onCreate} className="shrink-0">
-        <Plus className="size-4" />
-      </IconButton>
-      <Popover open={picker} onOpenChange={setPicker}>
-        <PopoverTrigger asChild>
+  const more = (tile: boolean) => (
+    <Popover open={picker} onOpenChange={setPicker}>
+      <PopoverTrigger asChild>
+        {tile ? (
+          <button
+            aria-label={t.allSpaces}
+            aria-expanded={picker}
+            data-tip={t.allSpaces}
+            className="flex h-9 w-full items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+          >
+            <Ellipsis className="size-4" />
+          </button>
+        ) : (
           <IconButton label={t.allSpaces} size="icon-sm" className="shrink-0" aria-expanded={picker}>
             <Ellipsis className="size-4" />
           </IconButton>
-        </PopoverTrigger>
-        <PopoverContent align="end" className="w-72 p-1.5">
-          <SpacePicker
-            spaces={p.spaces}
-            currentId={p.currentId}
-            maxPinned={p.maxPinned}
-            onSwitch={p.onSwitch}
-            onCreate={p.onCreate}
-            onSetPinned={p.onSetPinned}
-            onClose={() => setPicker(false)}
-          />
-        </PopoverContent>
-      </Popover>
+        )}
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-72 p-1.5">
+        <SpacePicker
+          spaces={p.spaces}
+          currentId={p.currentId}
+          maxPinned={p.maxPinned}
+          onSwitch={p.onSwitch}
+          onCreate={p.onCreate}
+          onSetPinned={p.onSetPinned}
+          onClose={() => setPicker(false)}
+        />
+      </PopoverContent>
+    </Popover>
+  );
+
+  // 固定布局：多行网格，固定的 Space 全部排出来；「更多」是网格里的最后一格
+  if (fixedLayout)
+    return (
+      <div ref={barRef} data-testid="space-bar" className={cn('grid gap-1 px-2 pt-2', gridCols)}>
+        {shown.map(spaceButton)}
+        {more(true)}
+      </div>
+    );
+
+  return (
+    <div ref={barRef} className="flex shrink-0 items-center gap-1 px-2 pt-2">
+      <motion.div
+        layoutScroll
+        ref={scrollRef}
+        data-testid="space-bar"
+        onWheel={onWheel}
+        className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
+      >
+        {shown.map(spaceButton)}
+      </motion.div>
+      <IconButton label={t.newSpace} size="icon-sm" onClick={p.onCreate} className="shrink-0">
+        <Plus className="size-4" />
+      </IconButton>
+      {more(false)}
     </div>
   );
 }

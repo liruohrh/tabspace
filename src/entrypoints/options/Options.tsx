@@ -288,7 +288,7 @@ export function Options() {
             </SettingRow>
             <SettingRow
               label="Space 栏布局"
-              hint="滚动：所有 Space 横向排列，放不下时用滚轮或触控板滚动。固定：只显示固定的 Space（没固定过时先显示前几个），其余收进右侧「更多」。两种布局右侧都有「更多」，可以搜索、切换所有 Space，也能新建。"
+              hint="滚动：所有 Space 横向排列，放不下时用滚轮或触控板滚动。固定：把固定的 Space 排成多行网格（没固定过时先显示前几个），其余收进「更多」。两种布局里都有「更多」，可以搜索、切换所有 Space，也能新建。"
             >
               <ChoiceSelect
                 value={s.spaceBarLayout}

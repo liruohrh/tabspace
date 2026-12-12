@@ -320,12 +320,17 @@ try {
   await panel.evaluate(async () => {
     const cmd = (name, args) => chrome.runtime.sendMessage({ kind: 'cmd', name, args });
     const spaces = (await cmd('exportData', [])).value.spaces;
-    for (const n of ['阅读收藏', '影音娱乐']) await cmd('updateSpace', [spaces.find((s) => s.name === n).id, { pinned: true }]);
+    for (const n of ['阅读收藏', '影音娱乐', '学习资料', '工作项目 A', '工作项目 B']) await cmd('updateSpace', [spaces.find((s) => s.name === n).id, { pinned: true }]);
   });
   await setSettings({ spaceBarLayout: 'fixed', spaceBarFixedMax: 5 });
   await sleep(500);
-  check((await panel.locator('[data-testid="space-bar"] [data-space-id]').count()) === 2, '固定布局只显示固定的 2 个 Space');
-  check((await headerSpace()) === '默认' && (await panel.locator('[data-testid="space-bar"] [data-space-id]').count()) === 2, '没固定的当前 Space 不占栏里的位置');
+  const fixedBox = await panel.getByTestId('space-bar').boundingBox();
+  check((await panel.locator('[data-testid="space-bar"] [data-space-id]').count()) === 5, '固定布局只显示固定的 5 个 Space');
+  check(fixedBox.height > 60, `固定布局是多行网格（${Math.round(fixedBox.height)}px 高）`);
+  check((await headerSpace()) === '默认' && !(await panel.locator('[data-testid="space-bar"] [aria-current="true"]').count()), '没固定的当前 Space 不占栏里的位置');
+  await panel.mouse.move(5, 630);
+  await sleep(250);
+  await panel.screenshot({ path: 'e2e/ui-spacebar-grid.png' });
   await panel.getByRole('button', { name: '所有 Space（搜索、固定、新建）' }).click();
   await sleep(300);
   const pop = panel.locator('[data-slot="popover-content"]');
@@ -341,7 +346,7 @@ try {
   const pop2 = panel.locator('[data-slot="popover-content"]');
   await pop2.locator('[data-space-id]').filter({ hasText: '影音娱乐' }).getByRole('button', { name: '取消固定' }).click();
   await sleep(500);
-  check((await panel.locator('[data-testid="space-bar"] [data-space-id]').count()) === 1, '「更多」里取消固定后栏里少一个');
+  check((await panel.locator('[data-testid="space-bar"] [data-space-id]').count()) === 4, '「更多」里取消固定后栏里少一个');
   // 切回默认并恢复滚动布局
   await pop2.locator('[data-space-id]').filter({ hasText: '默认' }).locator('button').first().click();
   await sleep(800);

@@ -20,7 +20,7 @@ Chrome MV3 侧边栏插件，接管标签管理：条目是真身，Chrome 标�
 - 同一个 `sidepanel.html` 同时用作侧边栏，以及「固定标签页」模式下的标签（`?mode=tab`，见 `src/background/uiTab.ts`）。界面标签通过 Engine 的 `isExcludedUrl` 排除，不会成为条目。在标签页模式下，不要让界面里的操作把用户带离界面标签：例如 `switchSpace` 要传 `{ activate: false }`，只有点击条目才切换过去。
 - 侧边栏列表有两套实现：默认是 `list/SortableList.tsx`（全部渲染，dnd-kit 拖拽，有让位动画和键盘拖拽）；设置里打开「长列表虚拟滚动」后用 `list/VirtualList.tsx` 的 `VirtualEntryList`（TanStack Virtual + 原生 HTML5 拖拽，因为屏幕外的行不存在，拖拽库没法用）。两者共用 `list/model.ts` 的 `useRows` 和 `list/rows.tsx` 的行组件。侧边栏的 `App.tsx` 只做组合：状态和数据在 `hooks/`，操作在 `actions.ts`，菜单内容在 `menus.tsx`。
 - 排序：`settings.spaceSort` / `groupSort` / `entrySort`（custom / name / recent）统一在 `core/order.ts` 的 `sortSpaces`、`sortGroups`、`sortEntries` 里实现，侧边栏和 Chrome 标签顺序（`desiredWindowOrder`）都走它。非 custom 时不允许拖拽改顺序，只允许拖到别的分组 / Space。分组、Space 的「最近使用」来自记录上的 `lastUsedAt`（引擎在切换、打开、激活时写）。
-- Space 栏有两种布局：`scroll`（全部 Space 横向滚动）和 `fixed`（只显示 `Space.pinned` 的，最多 `spaceBarFixedMax` 个；没固定过时先显示前几个）。固定状态存在 Space 记录上而不是设置里（导入导出后不会对不上）。右侧「更多」是 `SpacePicker.tsx`：搜索 / 切换 / 新建 / 开关固定。
+- Space 栏有两种布局：`scroll`（全部 Space 横向滚动）和 `fixed`（把 `Space.pinned` 的排成多行网格，最多 `spaceBarFixedMax` 个；没固定过时先显示前几个）。固定状态存在 Space 记录上而不是设置里（导入导出后不会对不上）。右侧「更多」是 `SpacePicker.tsx`：搜索 / 切换 / 新建 / 开关固定。
 - 搜索框（`SearchResults.tsx`）搜 Space、分组、所有条目，结果顺序固定为 Space > 分组 > 标签页；点分组会切到它所在的 Space、展开并滚到分组（`EntryListHandle.scrollToGroup`）。
 - 插件 id 由 `wxt.config.ts` 里 manifest 的 `key`（公钥）固定为 `gjboombobakhmigpniajjhepoeojbppp`，不要删改：id 变了，插件的数据和设置就对不上了。
 - 图标源文件是 `assets/icon.svg`，改完后运行 `pnpm icons` 生成 `public/icon/*.png`。WXT 的公共资源目录是项目根目录下的 `public/`，不是 `src/public/`。
