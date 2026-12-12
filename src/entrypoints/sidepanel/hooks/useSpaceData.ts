@@ -3,7 +3,7 @@ import { useMemo } from 'react';
 import { db } from '@/core/db';
 import type { Entry } from '@/core/model';
 import { NO_TAB } from '@/core/model';
-import { byOrder, sortGroups } from '@/core/order';
+import { sortEntries, sortGroups, sortSpaces } from '@/core/order';
 import type { Settings } from '@/core/settings';
 
 export type Counts = { total: number; running: number; sleeping: number };
@@ -17,15 +17,21 @@ function countOf(list: Entry[]): Counts {
 
 /** 侧边栏要显示的数据：所有 Space、本窗口当前的 Space 及其分组和条目、统计 */
 export function useSpaceData(windowId: number | null, settings: Settings | null, searching: boolean) {
-  const spaces = useLiveQuery(() => db.spaces.toArray().then((s) => s.sort(byOrder)), []) ?? [];
+  const rawSpaces = useLiveQuery(() => db.spaces.toArray(), []) ?? [];
+  const spaces = useMemo(() => sortSpaces(rawSpaces, settings?.spaceSort ?? 'custom'), [rawSpaces, settings?.spaceSort]);
   const winView = useLiveQuery(() => (windowId === null ? undefined : db.windows.get(windowId)), [windowId]);
   const spaceId = (winView && spaces.find((s) => s.id === winView.spaceId)?.id) ?? spaces[0]?.id ?? '';
   const space = spaces.find((s) => s.id === spaceId);
   const rawGroups = useLiveQuery(() => (spaceId ? db.groups.where('spaceId').equals(spaceId).toArray() : []), [spaceId]) ?? [];
-  const groups = useMemo(() => sortGroups(rawGroups, settings?.tempPosition ?? 'top'), [rawGroups, settings?.tempPosition]);
-  const entries = useLiveQuery(() => (spaceId ? db.entries.where('spaceId').equals(spaceId).toArray() : []), [spaceId]) ?? [];
-  // 搜索范围是所有 Space
+  const groups = useMemo(
+    () => sortGroups(rawGroups, settings?.tempPosition ?? 'top', settings?.groupSort ?? 'custom'),
+    [rawGroups, settings?.tempPosition, settings?.groupSort],
+  );
+  const rawEntries = useLiveQuery(() => (spaceId ? db.entries.where('spaceId').equals(spaceId).toArray() : []), [spaceId]) ?? [];
+  const entries = useMemo(() => sortEntries(rawEntries, settings?.entrySort ?? 'custom'), [rawEntries, settings?.entrySort]);
+  // 搜索范围是所有 Space 的条目和分组
   const allEntries = useLiveQuery(() => (searching ? db.entries.toArray() : []), [searching]) ?? [];
+  const allGroups = useLiveQuery(() => (searching ? db.groups.toArray() : []), [searching]) ?? [];
   const asks = useLiveQuery(() => db.asks.toArray(), []) ?? [];
   // 所有 Space 的临时区条目总数
   const tempTotal =
@@ -37,7 +43,7 @@ export function useSpaceData(windowId: number | null, settings: Settings | null,
   const spaceCounts = useMemo(() => countOf(entries), [entries]);
   const allCounts = useLiveQuery(() => db.entries.toArray().then(countOf), []) ?? { total: 0, running: 0, sleeping: 0 };
 
-  return { spaces, spaceId, space, rawGroups, groups, entries, allEntries, asks, tempTotal, spaceCounts, allCounts };
+  return { spaces, spaceId, space, rawGroups, groups, entries, allEntries, allGroups, asks, tempTotal, spaceCounts, allCounts };
 }
 
 export type SpaceData = ReturnType<typeof useSpaceData>;

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { computeMoves } from './order';
+import { computeMoves, desiredWindowOrder, sortConfigOf, sortEntries, sortGroups, sortSpaces } from './order';
 import { effectiveDiscardMinutes, explainReclaim, isKeepAlive, matchKeepAliveRule, planReclaim, sleepCountdowns, urlKey } from './policy';
 import { matchTabs } from './reconcile';
 import { searchEntries } from './search';
 import { DEFAULT_SETTINGS, normalizeSettings } from './settings';
-import type { Entry } from './model';
+import type { Entry, Group, Space } from './model';
 
 const entry = (p: Partial<Entry>): Entry => ({
   id: 'e',
@@ -46,6 +46,63 @@ describe('settings', () => {
     expect(normalizeSettings({})).toMatchObject({ theme: 'indigo', colorMode: 'system' });
     expect(normalizeSettings({ theme: 'aurora', colorMode: 'dark' })).toMatchObject({ theme: 'aurora', colorMode: 'dark' });
     expect(normalizeSettings({ theme: 'nope', colorMode: 'dim' })).toMatchObject({ theme: 'indigo', colorMode: 'system' });
+  });
+});
+
+describe('排序', () => {
+  const space = (id: string, name: string, order: string, lastUsedAt = 0): Space => ({
+    id,
+    name,
+    emoji: '📁',
+    color: '#000',
+    order,
+    keepAlive: false,
+    createdAt: 0,
+    lastUsedAt,
+  });
+  const group = (id: string, kind: Group['kind'], name: string, order: string, lastUsedAt = 0): Group => ({
+    id,
+    spaceId: 's',
+    kind,
+    name,
+    color: '',
+    order,
+    keepAlive: false,
+    collapsed: false,
+    lastUsedAt,
+  });
+
+  it('排序设置做合法化：固定数量 1–9，未知排序回到自定义', () => {
+    expect(normalizeSettings({})).toMatchObject({ spaceSort: 'custom', groupSort: 'custom', entrySort: 'custom', spaceBarLayout: 'scroll', spaceBarFixedMax: 5 });
+    expect(normalizeSettings({ spaceBarLayout: 'fixed', spaceBarFixedMax: 0, spaceSort: 'name' })).toMatchObject({ spaceBarLayout: 'fixed', spaceBarFixedMax: 1, spaceSort: 'name' });
+    expect(normalizeSettings({ spaceBarFixedMax: 99, groupSort: 'nope' })).toMatchObject({ spaceBarFixedMax: 9, groupSort: 'custom' });
+  });
+  it('Space 按名称（拼音、数字大小）或最近使用排序', () => {
+    const list = [space('a', '项目 10', 'a0', 10), space('b', '项目 2', 'a1', 30), space('c', '读书', 'a2', 20)];
+    expect(sortSpaces(list, 'name').map((s) => s.name)).toEqual(['读书', '项目 2', '项目 10']);
+    expect(sortSpaces(list, 'recent').map((s) => s.id)).toEqual(['b', 'c', 'a']);
+    expect(sortSpaces(list, 'custom').map((s) => s.id)).toEqual(['a', 'b', 'c']);
+  });
+  it('分组只排普通分组，临时区和默认分组的位置不变', () => {
+    const list = [group('t', 'temp', '临时', 'a9'), group('d', 'default', '默认', 'a8'), group('x', 'normal', '乙', 'a1', 5), group('y', 'normal', '甲', 'a2', 9)];
+    expect(sortGroups(list, 'top', 'name').map((g) => g.id)).toEqual(['t', 'd', 'y', 'x']);
+    expect(sortGroups(list, 'bottom', 'recent').map((g) => g.id)).toEqual(['d', 'y', 'x', 't']);
+  });
+  it('条目按名称或最近使用排序', () => {
+    const list = [entry({ id: 'a', title: 'Beta', lastActiveAt: 10 }), entry({ id: 'b', title: 'Alpha', lastActiveAt: 30 }), entry({ id: 'c', title: 'Gamma', lastActiveAt: 20 })];
+    expect(sortEntries(list, 'name').map((e) => e.id)).toEqual(['b', 'a', 'c']);
+    expect(sortEntries(list, 'recent').map((e) => e.id)).toEqual(['b', 'c', 'a']);
+  });
+  it('真实标签顺序跟随排序设置', () => {
+    const s = normalizeSettings({ spaceSort: 'name', groupSort: 'name', entrySort: 'name' });
+    const groups = [group('d', 'default', '默认', 'a0'), group('t', 'temp', '临时', 'a1'), group('g2', 'normal', 'B 组', 'a2'), group('g1', 'normal', 'A 组', 'a3')];
+    const spaces = [space('s2', '乙', 'a1'), space('s1', '甲', 'a0')];
+    const entries = [
+      entry({ id: 'e1', spaceId: 's1', groupId: 'g1', title: 'b', order: 'a0' }),
+      entry({ id: 'e2', spaceId: 's1', groupId: 'g1', title: 'a', order: 'a1' }),
+      entry({ id: 'e3', spaceId: 's2', groupId: 'g2', title: 'x', order: 'a0' }),
+    ];
+    expect(desiredWindowOrder(entries, groups, spaces, sortConfigOf(s)).map((e) => e.id)).toEqual(['e2', 'e1', 'e3']);
   });
 });
 

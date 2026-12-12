@@ -1,5 +1,6 @@
 import { generateKeyBetween, generateNKeysBetween } from 'fractional-indexing';
 import type { Entry, Group, Space } from './model';
+import type { Settings, SortMode } from './settings';
 
 export const keyAfter = (last: string | null | undefined) => generateKeyBetween(last ?? null, null);
 export const keyBefore = (first: string | null | undefined) => generateKeyBetween(null, first ?? null);
@@ -11,37 +12,81 @@ export const keysBetween = (a: string | null | undefined, b: string | null | und
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 export const byOrder = <T extends { order: string }>(a: T, b: T) => cmp(a.order, b.order);
 
-/** 一个 Space 内分组的显示顺序：临时区（按设置置顶或置底）、默认分组、其余按 order */
-export function sortGroups(groups: Group[], tempPosition: 'top' | 'bottom'): Group[] {
+/** 排序设置（Space / 分组 / 条目各自的排序方式，外加临时区的位置） */
+export interface SortConfig {
+  space: SortMode;
+  group: SortMode;
+  entry: SortMode;
+  tempPosition: 'top' | 'bottom';
+}
+
+export const sortConfigOf = (s: Pick<Settings, 'spaceSort' | 'groupSort' | 'entrySort' | 'tempPosition'>): SortConfig => ({
+  space: s.spaceSort,
+  group: s.groupSort,
+  entry: s.entrySort,
+  tempPosition: s.tempPosition,
+});
+
+/** 名称排序：中文按拼音，数字按大小（「项目 2」排在「项目 10」前面） */
+const byName = (a: string, b: string) => a.localeCompare(b, 'zh-CN', { numeric: true, sensitivity: 'base' });
+const byRecent = (a: { lastUsedAt?: number }, b: { lastUsedAt?: number }) => (b.lastUsedAt ?? 0) - (a.lastUsedAt ?? 0);
+
+export function sortSpaces(spaces: Space[], mode: SortMode = 'custom'): Space[] {
+  const list = spaces.slice();
+  if (mode === 'name') list.sort((a, b) => byName(a.name, b.name) || byOrder(a, b));
+  else if (mode === 'recent') list.sort((a, b) => byRecent(a, b) || byOrder(a, b));
+  else list.sort(byOrder);
+  return list;
+}
+
+/** 一个 Space 内分组的显示顺序：临时区（按设置置顶或置底）、默认分组、其余按排序设置 */
+export function sortGroups(groups: Group[], tempPosition: 'top' | 'bottom', mode: SortMode = 'custom'): Group[] {
   const temp = groups.filter((g) => g.kind === 'temp');
   const def = groups.filter((g) => g.kind === 'default');
-  const normal = groups.filter((g) => g.kind === 'normal').sort(byOrder);
+  const normal = groups.filter((g) => g.kind === 'normal');
+  if (mode === 'name') normal.sort((a, b) => byName(a.name, b.name) || byOrder(a, b));
+  else if (mode === 'recent') normal.sort((a, b) => byRecent(a, b) || byOrder(a, b));
+  else normal.sort(byOrder);
   return tempPosition === 'top' ? [...temp, ...def, ...normal] : [...def, ...normal, ...temp];
+}
+
+/** 同一个分组里的条目顺序 */
+export function sortEntries(entries: Entry[], mode: SortMode = 'custom'): Entry[] {
+  const list = entries.slice();
+  if (mode === 'name') list.sort((a, b) => byName(a.title || a.url, b.title || b.url) || byOrder(a, b));
+  else if (mode === 'recent') list.sort((a, b) => (b.lastActiveAt || 0) - (a.lastActiveAt || 0) || byOrder(a, b));
+  else list.sort(byOrder);
+  return list;
 }
 
 /**
  * 一个窗口里真实标签应有的顺序（只含绑定在该窗口的条目）：
- * Space 顺序 → 分组显示顺序 → 条目顺序。
+ * Space 顺序 → 分组显示顺序 → 条目顺序，和侧边栏的显示顺序一致。
  */
-export function desiredWindowOrder(
-  entries: Entry[],
-  groups: Group[],
-  spaces: Space[],
-  tempPosition: 'top' | 'bottom',
-): Entry[] {
-  const spaceRank = new Map(spaces.slice().sort(byOrder).map((s, i) => [s.id, i]));
+export function desiredWindowOrder(entries: Entry[], groups: Group[], spaces: Space[], cfg: SortConfig): Entry[] {
+  const spaceRank = new Map(sortSpaces(spaces, cfg.space).map((s, i) => [s.id, i]));
   const groupRank = new Map<string, number>();
   for (const s of spaces) {
     sortGroups(
       groups.filter((g) => g.spaceId === s.id),
-      tempPosition,
+      cfg.tempPosition,
+      cfg.group,
     ).forEach((g, i) => groupRank.set(g.id, i));
   }
-  const rank = (e: Entry) => [spaceRank.get(e.spaceId) ?? 1e9, groupRank.get(e.groupId) ?? 1e9] as const;
+  // 分组内条目的位置：先分组再排序，避免每个条目都过滤一遍全部条目
+  const entryRank = new Map<string, number>();
+  const byGroup = new Map<string, Entry[]>();
+  for (const e of entries) {
+    const list = byGroup.get(e.groupId);
+    if (list) list.push(e);
+    else byGroup.set(e.groupId, [e]);
+  }
+  for (const list of byGroup.values()) sortEntries(list, cfg.entry).forEach((e, i) => entryRank.set(e.id, i));
+  const rank = (e: Entry) => [spaceRank.get(e.spaceId) ?? 1e9, groupRank.get(e.groupId) ?? 1e9, entryRank.get(e.id) ?? 1e9] as const;
   return entries.slice().sort((a, b) => {
-    const [as, ag] = rank(a);
-    const [bs, bg] = rank(b);
-    return as - bs || ag - bg || cmp(a.order, b.order);
+    const [as, ag, ae] = rank(a);
+    const [bs, bg, be] = rank(b);
+    return as - bs || ag - bg || ae - be;
   });
 }
 

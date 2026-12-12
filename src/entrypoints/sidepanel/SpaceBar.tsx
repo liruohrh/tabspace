@@ -20,6 +20,8 @@ interface Props {
   onMenu(e: React.MouseEvent, s: Space): void;
   onDropEntries(ids: string[], spaceId: string): void;
   onReorder(spaceId: string, beforeId: string | null): void;
+  /** 是否可以拖着换顺序（排序设置不是自定义时不行） */
+  canReorder: boolean;
   /** 非当前 Space 显示什么（当前 Space 只显示图标，名字在下面的标题行） */
   label?: 'name' | 'none' | 'initial';
 }
@@ -94,7 +96,7 @@ export function SpaceBar(p: Props) {
                     dropRef(el);
                     if (cur) curRef.current = el;
                   }}
-                  draggable
+                  draggable={p.canReorder}
                   onDragStart={(e) => startDrag(e, { type: 'space', id: s.id })}
                   onDragEnd={endDrag}
                   onDragOver={(e) => {

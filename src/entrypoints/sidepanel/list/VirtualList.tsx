@@ -91,7 +91,7 @@ export const VirtualEntryList = forwardRef<EntryListHandle, EntryListProps>(func
             onDrop: (e: React.DragEvent) => onDrop(e, row),
           };
           if (row.kind === 'group') {
-            const draggable = row.group.kind === 'normal';
+            const draggable = row.group.kind === 'normal' && p.canReorderGroups;
             const rp: RowProps = draggable
               ? { ...common, draggable, onDragStart: (e) => startDrag(e, { type: 'group', id: row.group.id }), onDragEnd: endDrag }
               : common;

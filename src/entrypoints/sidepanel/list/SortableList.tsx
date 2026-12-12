@@ -142,7 +142,7 @@ function DragGhost({ row, count }: { row: Row; count: number }) {
 
 function SortableRow({ row, p, visibleEntryIds }: { row: Row; p: EntryListProps; visibleEntryIds: string[] }) {
   // 只有条目和普通分组能拖；临时区、默认分组的标题和空分组占位只能作为放置目标
-  const canDrag = row.kind === 'entry' || (row.kind === 'group' && row.group.kind === 'normal');
+  const canDrag = row.kind === 'entry' || (row.kind === 'group' && row.group.kind === 'normal' && p.canReorderGroups);
   const { attributes, listeners, setNodeRef, transform, transition, isDragging, isOver } = useSortable({
     id: row.key,
     disabled: canDrag ? undefined : { draggable: true, droppable: false },

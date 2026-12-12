@@ -1,7 +1,6 @@
 import { useMemo } from 'react';
 import type { Entry, Group } from '@/core/model';
 import { NO_TAB } from '@/core/model';
-import { byOrder } from '@/core/order';
 
 /** 列表里的一行：分组标题、条目、空分组占位 */
 export type Row =
@@ -36,6 +35,8 @@ export interface EntryListProps {
   onGroupAction(action: GroupAction, group: Group): void;
   onDropEntries(ids: string[], groupId: string, beforeEntryId: string | null): void;
   onDropGroup(groupId: string, beforeGroupId: string | null): void;
+  /** 是否可以拖动分组换顺序（排序设置不是自定义时不行） */
+  canReorderGroups: boolean;
   /** 拖到顶部 Space 图标上（拖拽库模式下由列表统一处理） */
   onDropToSpace(ids: string[], spaceId: string): void;
 }
@@ -47,8 +48,8 @@ export const ROW_H = { group: 30, entry: 28, empty: 24 } as const;
 export function useRows(p: Pick<EntryListProps, 'groups' | 'entries' | 'onlyOpen'>) {
   const byGroup = useMemo(() => {
     const m = new Map<string, Entry[]>();
+    // entries 已经按排序设置排好序，这里保持传入顺序
     for (const e of p.entries) (m.get(e.groupId) ?? m.set(e.groupId, []).get(e.groupId)!).push(e);
-    for (const list of m.values()) list.sort(byOrder);
     return m;
   }, [p.entries]);
 

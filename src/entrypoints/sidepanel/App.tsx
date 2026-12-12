@@ -148,7 +148,11 @@ export function App() {
             actions.moveToSpace(ids, sid);
             sel.clear();
           }}
-          onReorder={(id, before) => void guard(() => call('reorderSpace', id, before))}
+          onReorder={(id, before) => {
+            if (settings.spaceSort !== 'custom') return;
+            void guard(() => call('reorderSpace', id, before));
+          }}
+          canReorder={settings.spaceSort === 'custom'}
           label={settings.spaceBarLabel}
         />
       )}
@@ -245,11 +249,19 @@ export function App() {
                 onGroupMenu={menus.groupMenu}
                 onAction={onEntryAction}
                 onGroupAction={(a, g) => void actions.groupAction(a, g)}
+                canReorderGroups={settings.groupSort === 'custom'}
                 onDropEntries={(ids, gid, before) => {
-                  actions.moveEntries(ids, gid, before);
+                  // 自动排序时，组内拖拽不改顺序；拖到别的分组照常移动
+                  const from = new Set(ids.map((id) => entries.find((e) => e.id === id)?.groupId));
+                  const crossGroup = !(from.size === 1 && from.has(gid));
+                  if (settings.entrySort !== 'custom' && !crossGroup) return;
+                  actions.moveEntries(ids, gid, settings.entrySort === 'custom' ? before : null);
                   sel.clear();
                 }}
-                onDropGroup={(gid, before) => void guard(() => call('reorderGroup', gid, before))}
+                onDropGroup={(gid, before) => {
+                  if (settings.groupSort !== 'custom') return;
+                  void guard(() => call('reorderGroup', gid, before));
+                }}
                 onDropToSpace={(ids, sid) => {
                   actions.moveToSpace(ids, sid);
                   sel.clear();

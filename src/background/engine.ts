@@ -4,7 +4,7 @@ import { getMeta, setMeta } from '../core/db';
 import type { LinkImportData, LinkImportLink } from '../core/linkImport';
 import type { Ask, Entry, Group, GroupKind, LogCat, LogLevel, RemoveReason, RemovedEntry, Space } from '../core/model';
 import { NO_TAB, isOpen } from '../core/model';
-import { byOrder, computeMoves, desiredWindowOrder, keyAfter, keyBetween, reorderFromNative, sortGroups } from '../core/order';
+import { byOrder, computeMoves, desiredWindowOrder, keyAfter, keyBetween, reorderFromNative, sortConfigOf, sortGroups } from '../core/order';
 import { type ReclaimExplain, type ReclaimInput, canDiscard, explainReclaim, externalCloseAction, isTrivialUrl, keepTargetGroup, urlKey } from '../core/policy';
 import { type Candidate, inferWindowSpace, matchTabs } from '../core/reconcile';
 import type { Settings } from '../core/settings';
@@ -125,7 +125,7 @@ export class Engine {
   }
 
   private makeGroup(spaceId: string, kind: GroupKind, name: string, order: string, color = ''): Group {
-    return { id: this.uuid(), spaceId, kind, name, color, order, keepAlive: false, collapsed: false };
+    return { id: this.uuid(), spaceId, kind, name, color, order, keepAlive: false, collapsed: false, lastUsedAt: this.now() };
   }
 
   /** 给同一个 Space 里的新分组挑图标和颜色：避开已有分组用过的 */
@@ -179,6 +179,8 @@ export class Engine {
       order: keyAfter(all.at(-1)?.order),
       keepAlive: false,
       createdAt: this.now(),
+      pinned: false,
+      lastUsedAt: this.now(),
     };
     await this.db.spaces.add(space);
     await this.db.groups.bulkAdd([
@@ -403,7 +405,7 @@ export class Engine {
     const groups = await this.db.groups.toArray();
     const spaces = await this.db.spaces.toArray();
     const s = await this.getSettings();
-    const i = desiredWindowOrder(inWindow, groups, spaces, s.tempPosition).findIndex((e) => e.id === entry.id);
+    const i = desiredWindowOrder(inWindow, groups, spaces, sortConfigOf(s)).findIndex((e) => e.id === entry.id);
     return i < 0 ? undefined : i;
   }
 
@@ -411,7 +413,11 @@ export class Engine {
     const entry = await this.entryByTab(info.tabId);
     if (!entry) return;
     await this.log('debug', 'event', `激活：${label(entry)}`, { tabId: info.tabId });
-    await this.db.entries.update(entry.id, { lastActiveAt: this.now() });
+    const now = this.now();
+    await this.db.entries.update(entry.id, { lastActiveAt: now });
+    // 分组 / Space 的「最近使用」跟着条目走（按最近使用排序用）
+    await this.db.groups.update(entry.groupId, { lastUsedAt: now });
+    await this.db.spaces.update(entry.spaceId, { lastUsedAt: now });
     const v = await this.db.windows.get(info.windowId);
     if (!v || v.spaceId !== entry.spaceId) await this.setView(info.windowId, entry.spaceId);
   }
@@ -427,7 +433,7 @@ export class Engine {
   async onTabMoved(tabId: number, info: chrome.tabs.OnMovedInfo) {
     if ((this.suppressMovesUntil.get(info.windowId) ?? 0) > this.now()) return;
     const s = await this.getSettings();
-    if (!s.syncTabOrder) return;
+    if (!s.syncTabOrder || s.entrySort !== 'custom') return;
     const entry = await this.entryByTab(tabId);
     if (!entry) return;
     // 原生栏里拖动：同分组内反向同步顺序；跨分组拖动则复原
@@ -578,7 +584,7 @@ export class Engine {
         const byWin = new Map<number, Entry[]>();
         for (const e of bound) (byWin.get(e.windowId) ?? byWin.set(e.windowId, []).get(e.windowId)!).push(e);
         for (const list of byWin.values())
-          desiredWindowOrder(list, groups, spaces, s.tempPosition).forEach((e, i) => hints.set(e.id, i));
+          desiredWindowOrder(list, groups, spaces, sortConfigOf(s)).forEach((e, i) => hints.set(e.id, i));
       }
       await this.db.entries.bulkUpdate(
         bound.map((e) => ({
@@ -733,7 +739,7 @@ export class Engine {
       entries.filter((e) => !pinnedIds.has(e.tabId)),
       await this.db.groups.toArray(),
       await this.db.spaces.toArray(),
-      s.tempPosition,
+      sortConfigOf(s),
     ).map((e) => e.tabId);
     const moves = computeMoves(current, desired, pinned);
     if (!moves.length) return;
@@ -1090,6 +1096,7 @@ export class Engine {
 
   /** 以休眠方式打开整组（不激活） */
   async openGroup(groupId: string, windowId: number) {
+    await this.db.groups.update(groupId, { lastUsedAt: this.now() });
     const entries = (await this.db.entries.where('groupId').equals(groupId).toArray()).sort(byOrder).filter((e) => !isOpen(e));
     for (const e of entries) await this.openEntry(e.id, windowId, { active: false });
   }
@@ -1111,7 +1118,7 @@ export class Engine {
     return sp.id;
   }
 
-  async updateSpace(spaceId: string, patch: Partial<Pick<Space, 'name' | 'emoji' | 'icon' | 'color' | 'keepAlive'>>) {
+  async updateSpace(spaceId: string, patch: Partial<Pick<Space, 'name' | 'emoji' | 'icon' | 'color' | 'keepAlive' | 'pinned'>>) {
     if (patch.icon?.kind === 'emoji') patch = { ...patch, emoji: patch.icon.value };
     await this.db.spaces.update(spaceId, patch);
   }
@@ -1184,6 +1191,7 @@ export class Engine {
     const old = await this.viewSpaceId(windowId);
     if (old === spaceId || !(await this.db.spaces.get(spaceId))) return;
     await this.setView(windowId, spaceId);
+    await this.db.spaces.update(spaceId, { lastUsedAt: this.now() });
     const newName = (await this.db.spaces.get(spaceId))?.name;
     await this.log('info', 'space', `窗口 ${windowId} 切换到 Space「${newName}」（${s.spaceSwitchMode === 'close' ? '关闭旧标签' : '只切换视图'}）`);
     const inWindow = (await this.db.entries.where('windowId').equals(windowId).toArray()).filter(isOpen);
@@ -1200,7 +1208,7 @@ export class Engine {
     const activateTarget = activate ? [...mine, ...toRestore].sort((a, b) => b.lastActiveAt - a.lastActiveAt)[0] : undefined;
     const groups = await this.db.groups.toArray();
     const spaces = await this.db.spaces.toArray();
-    for (const e of desiredWindowOrder(toRestore, groups, spaces, s.tempPosition)) {
+    for (const e of desiredWindowOrder(toRestore, groups, spaces, sortConfigOf(s))) {
       const isTarget = e.id === activateTarget?.id;
       const tab = await this.c.tabs.create({ windowId, url: e.url, active: isTarget });
       await this.db.entries.update(e.id, { tabId: tab.id!, windowId, wasOpen: false, discarded: false, restoreHint: null });
@@ -1496,6 +1504,6 @@ export class Engine {
   /** 侧边栏工具：显示顺序下的分组（含临时区位置） */
   async groupsInDisplayOrder(spaceId: string) {
     const s = await this.getSettings();
-    return sortGroups(await this.db.groups.where('spaceId').equals(spaceId).toArray(), s.tempPosition);
+    return sortGroups(await this.db.groups.where('spaceId').equals(spaceId).toArray(), s.tempPosition, s.groupSort);
   }
 }

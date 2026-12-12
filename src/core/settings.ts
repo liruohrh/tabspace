@@ -3,6 +3,11 @@
  * - 「首次询问型」字段没有默认值（undefined），首次遇到时由侧边栏弹窗询问，结果写回设置。
  * - 设置存在 chrome.storage.sync，跟随 Chrome 账号同步；也可导入导出。已有值（含导入/同步来的）就不再询问。
  */
+
+/** 列表排序：自定义（拖拽） / 名称 / 最近使用（最近的在前） */
+export type SortMode = 'custom' | 'name' | 'recent';
+export const SORT_MODES = ['custom', 'name', 'recent'] as const;
+
 export interface Settings {
   // ---- 首次询问型（无默认值）----
   /** Space 切换：close = 关闭本窗口内旧 Space 的标签，切回时恢复；keep = 只切换视图 */
@@ -33,6 +38,16 @@ export interface Settings {
   uiMode: 'sidepanel' | 'pinnedTab' | 'both';
   /** 顶部 Space 栏里（非当前的）Space 怎么显示：图标 + 名字；只有图标；图标 + 名字的第一个字。当前 Space 总是只显示图标 */
   spaceBarLabel: 'name' | 'none' | 'initial';
+  /** Space 栏的布局：scroll = 全部 Space 横向滚动；fixed = 只显示固定的几个 Space（其余在「更多」里） */
+  spaceBarLayout: 'scroll' | 'fixed';
+  /** fixed 布局最多显示几个固定的 Space */
+  spaceBarFixedMax: number;
+  /** Space 栏的排序：自定义 / 名称 / 最近使用 */
+  spaceSort: SortMode;
+  /** 一个 Space 里的分组排序（临时区和默认分组的位置不变，只排普通分组） */
+  groupSort: SortMode;
+  /** 分组里条目的排序 */
+  entrySort: SortMode;
   /** 长列表虚拟滚动：只渲染看得见的行（条目上万时更流畅），拖拽改用浏览器原生方式 */
   virtualList: boolean;
   /** 配色主题（每个主题都有浅色和深色两套，见 src/styles/themes.css） */
@@ -64,6 +79,11 @@ export const DEFAULT_SETTINGS: Settings = {
   paletteEnabled: false,
   uiMode: 'sidepanel',
   spaceBarLabel: 'name',
+  spaceBarLayout: 'scroll',
+  spaceBarFixedMax: 5,
+  spaceSort: 'custom',
+  groupSort: 'custom',
+  entrySort: 'custom',
   virtualList: false,
   theme: 'indigo',
   colorMode: 'system',
@@ -87,6 +107,12 @@ export function normalizeSettings(raw: unknown): Settings {
   };
   if (!THEME_IDS.includes(s.theme)) s.theme = DEFAULT_SETTINGS.theme;
   if (!['system', 'light', 'dark'].includes(s.colorMode)) s.colorMode = DEFAULT_SETTINGS.colorMode;
+  if (!['scroll', 'fixed'].includes(s.spaceBarLayout)) s.spaceBarLayout = DEFAULT_SETTINGS.spaceBarLayout;
+  const max = Math.round(Number(s.spaceBarFixedMax));
+  s.spaceBarFixedMax = Number.isFinite(max) ? Math.min(9, Math.max(1, max)) : DEFAULT_SETTINGS.spaceBarFixedMax;
+  for (const k of ['spaceSort', 'groupSort', 'entrySort'] as const) {
+    if (!SORT_MODES.includes(s[k])) s[k] = 'custom';
+  }
   for (const k of ['spaceSwitchMode', 'linkOpenTarget', 'duplicateAction'] as const) {
     if (s[k] === null) delete s[k];
   }

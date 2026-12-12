@@ -1,4 +1,4 @@
-import { Bug, Download, Keyboard, LayoutPanelLeft, Palette, Recycle, Settings2, Sparkles, Upload } from 'lucide-react';
+import { ArrowUpDown, Bug, Download, Keyboard, LayoutPanelLeft, Palette, Recycle, Settings2, Sparkles, Upload } from 'lucide-react';
 import { motion } from 'motion/react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -15,12 +15,18 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { type LinkImportData, parseOneTabHtml } from '@/core/linkImport';
 import { call } from '@/core/messages';
-import { type FirstAskKey, type Settings, loadSettings, replaceSettings, saveSettings } from '@/core/settings';
+import { type FirstAskKey, type Settings, type SortMode, loadSettings, replaceSettings, saveSettings } from '@/core/settings';
 import { useSettings } from '@/hooks/useSettings';
 import { t } from '@/i18n/zh';
 import { cn } from '@/lib/utils';
 
 const ASK_UNSET = '（未设置：首次遇到时询问）';
+
+const SORT_OPTIONS: [SortMode, string][] = [
+  ['custom', '自定义（拖拽排序）'],
+  ['name', '按名称'],
+  ['recent', '按最近使用（最近的在前）'],
+];
 
 function download(name: string, data: unknown) {
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -35,6 +41,7 @@ const SECTIONS = [
   { id: 'appearance', title: '外观', icon: Palette },
   { id: 'first-ask', title: '首次询问的选择', icon: Sparkles },
   { id: 'ui', title: '界面', icon: LayoutPanelLeft },
+  { id: 'sort', title: '排序', icon: ArrowUpDown },
   { id: 'tabs', title: '标签行为', icon: Settings2 },
   { id: 'reclaim', title: '自动回收', icon: Recycle },
   { id: 'shortcuts', title: '快捷入口', icon: Keyboard },
@@ -287,6 +294,18 @@ export function Options() {
               <Button variant="outline" size="sm" onClick={() => chrome.tabs.create({ url: 'chrome://settings/appearance' })}>
                 去 Chrome 设置修改
               </Button>
+            </SettingRow>
+          </Section>
+
+          <Section id="sort" title="排序" desc="除了拖拽出来的自定义顺序，也可以按名称或最近使用自动排序；侧边栏和 Chrome 标签栏的顺序会一起跟着变。切换成自动排序后，拖拽不再改变顺序（拖到别的分组 / Space 仍然可以）。">
+            <SettingRow label="Space" hint="顶部 Space 栏以及 Alt+1 ~ Alt+9 的顺序。">
+              <ChoiceSelect value={s.spaceSort} options={SORT_OPTIONS} onChange={(v) => set({ spaceSort: v ?? 'custom' })} />
+            </SettingRow>
+            <SettingRow label="分组" hint="只排普通分组；临时区和默认分组的位置由「临时区位置」决定。">
+              <ChoiceSelect value={s.groupSort} options={SORT_OPTIONS} onChange={(v) => set({ groupSort: v ?? 'custom' })} />
+            </SettingRow>
+            <SettingRow label="条目" hint="同一个分组里的条目；按最近使用排序时，刚切换过的标签排在最前。">
+              <ChoiceSelect value={s.entrySort} options={SORT_OPTIONS} onChange={(v) => set({ entrySort: v ?? 'custom' })} />
             </SettingRow>
           </Section>
 

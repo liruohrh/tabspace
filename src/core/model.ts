@@ -13,6 +13,10 @@ export interface Space {
   order: string;
   keepAlive: boolean;
   createdAt: number;
+  /** 固定显示在 Space 栏（fixed 布局下显示这几个） */
+  pinned?: boolean;
+  /** 最近一次切到这个 Space 的时间，按最近使用排序用 */
+  lastUsedAt?: number;
 }
 
 /** temp: 临时区（关闭即移除）；default: 每个 Space 固定的默认分组；normal: 用户分组 */
@@ -32,6 +36,8 @@ export interface Group {
   /** 单独的自动休眠时间（分钟）；未设置 = 跟随上一级（条目 → 分组 → 全局） */
   discardMinutes?: number | null;
   collapsed: boolean;
+  /** 最近一次用到这个分组（打开整组、在里面新开标签页、激活其中的条目）的时间 */
+  lastUsedAt?: number;
 }
 
 export interface Entry {
