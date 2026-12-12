@@ -295,12 +295,21 @@ try {
   const bs2 = await barState();
   check(bs2.left > 0, `竖直滚轮把 Space 栏横向滚动（0 → ${Math.round(bs2.left)}）`);
   check((await currentSpace()) === '默认', '滚 Space 栏不会顺带切换 Space');
+  // macOS 上慢转一格滚轮 deltaY 可能只有几像素，离散的刻度也要滚得动
+  await resetBar();
+  for (let i = 0; i < 3; i++) {
+    await panel.mouse.wheel(0, 4);
+    await sleep(100);
+  }
+  const bs3 = await barState();
+  check(bs3.left >= 100, `小刻度的滚轮也能滚 Space 栏（3 格 → ${Math.round(bs3.left)}px）`);
+  check((await currentSpace()) === '默认', '小刻度滚动也不会切换 Space');
   // 触控板左右滑
   await resetBar();
   await panel.mouse.wheel(120, 0);
   await sleep(400);
-  const bs3 = await barState();
-  check(bs3.left > 0, `触控板左右滑也滚 Space 栏（0 → ${Math.round(bs3.left)}）`);
+  const bs4 = await barState();
+  check(bs4.left > 0, `触控板左右滑也滚 Space 栏（0 → ${Math.round(bs4.left)}）`);
   check((await currentSpace()) === '默认', '左右滑 Space 栏只滚动、不切换 Space');
   await panel.screenshot({ path: 'e2e/ui-spacebar-scroll.png' });
 

@@ -57,13 +57,20 @@ export function SpaceBar(p: Props) {
    * 栏自己能滚时拦下这次滚动，别让外层「左右滑动切换 Space」同时把 Space 切走；
    * 想切换时在下面的列表上滑就行。横向为主的手势浏览器自己会滚，这里只负责拦。
    */
+  const lastWheel = useRef(0);
   const onWheel = (e: React.WheelEvent) => {
     const el = scrollRef.current;
     if (!el || el.scrollWidth <= el.clientWidth) return;
     e.stopPropagation();
     if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientWidth : 1;
-    el.scrollLeft += e.deltaY * unit;
+    const dy = e.deltaY * unit;
+    // macOS 上慢转一格滚轮，deltaY 常常只有几像素；触控板／平滑滚轮则是连续的小位移。
+    // 按事件间隔区分：隔了一会儿才来的一下算一个刻度，至少滚栏宽的 1/6，否则一个刻度只挪几像素，看着像滚不动。
+    const now = performance.now();
+    const tick = now - lastWheel.current > 40;
+    lastWheel.current = now;
+    el.scrollLeft += tick ? Math.sign(dy) * Math.max(Math.abs(dy), el.clientWidth / 6) : dy;
   };
 
   return (

@@ -43,7 +43,7 @@ Chrome MV3 侧边栏插件，接管标签管理：条目是真身，Chrome 标�
 - SW 闲置约 30 秒就会重启：后台启动时不要做“清理”类的副作用（例如关掉界面标签），只在设置真正变化时做。
 - 不要对 about:、chrome:// 页面调用 `tabs.discard`，用 `canDiscard()` 过滤。
 - 新版 Chrome 的 `scrollIntoView()` 返回 Promise。`useEffect(() => el.scrollIntoView())` 会把这个 Promise 当成清理函数返回，导致 React 崩溃、页面白屏。effect 一律用块语句写。
-- React 把 `wheel` 事件注册为 passive，`onWheel` 里的 `preventDefault()` 不生效，不能靠它阻止浏览器自己滚动。Space 栏放不下时的滚动就是这么做的：横向为主的手势交给浏览器原生滚动，竖直滚轮手动加到 `scrollLeft` 上，再用 `stopPropagation()` 拦住外层「左右滑动切换 Space」的 `onWheel`（否则滚一下就把 Space 切走了）。
+- React 把 `wheel` 事件注册为 passive，`onWheel` 里的 `preventDefault()` 不生效，不能靠它阻止浏览器自己滚动。Space 栏放不下时的滚动就是这么做的：横向为主的手势交给浏览器原生滚动，竖直滚轮手动加到 `scrollLeft` 上，再用 `stopPropagation()` 拦住外层「左右滑动切换 Space」的 `onWheel`（否则滚一下就把 Space 切走了）。macOS 上慢转一格滚轮 `deltaY` 可能只有几像素（触控板／平滑滚轮是连续的小位移），直接加会看着滚不动，所以按事件间隔（> 40ms）把离散的一下当成刻度、至少滚栏宽的 1/6；e2e 要用 `deltaY=4` 的小刻度测，只测 `deltaY=240` 会把这个 bug 盖住。
 - 监听 window 按键的组件不要依赖每次渲染都会变的回调（例如 `useEffect(..., [onClose])`）。真实按键事件在两个监听器之间会清空一次微任务队列：父组件在这时重渲染，就会把监听器卸掉，导致 Esc 失效。改用 `useLatest` 持有回调。
 - 插件自己关闭标签时，要先解绑条目再调用 `tabs.remove`。这样随后的 `onRemoved` 找不到条目，就不会被当成「插件外关闭」处理。
 - 扩展重新加载后 `storage.session` 会被清空，看起来像浏览器刚启动。`boot()` 会检查绑定的 tabId 是否还有效，再决定按哪种情况处理。
