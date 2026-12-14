@@ -66,25 +66,34 @@ function Section({ id, desc, children }: { id: SectionId; desc?: ReactNode; chil
   );
 }
 
-/** 左侧目录：当前看到的分区高亮（高亮块是共享元素，滚动时滑动） */
+/** 左侧目录：当前看到的分区高亮（高亮块是共享元素，滚动时滑动）；滚动时吸顶，窄窗口收成图标栏 */
 function Toc({ active }: { active: SectionId }) {
   return (
-    <nav className="sticky top-8 hidden w-44 shrink-0 flex-col gap-0.5 self-start md:flex" data-enter>
-      {SECTIONS.map(({ id, icon: Icon }) => (
-        <a
-          key={id}
-          href={`#${id}`}
-          onClick={(e) => {
-            e.preventDefault();
-            document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          }}
-          className={cn('relative flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors', active === id ? 'text-foreground' : 'text-muted-foreground hover:text-foreground')}
-        >
-          {active === id && <motion.span layoutId="toc" transition={spring.snappy} className="absolute inset-0 rounded-lg bg-muted" />}
-          <Icon className="relative size-3.5" />
-          <span className="relative">{t.options.sections[id]}</span>
-        </a>
-      ))}
+    <nav className="sticky top-8 flex w-10 shrink-0 flex-col gap-0.5 self-start md:w-44" data-enter>
+      {SECTIONS.map(({ id, icon: Icon }) => {
+        const label = t.options.sections[id];
+        return (
+          <a
+            key={id}
+            href={`#${id}`}
+            aria-label={label}
+            aria-current={active === id ? 'true' : undefined}
+            data-tip={label}
+            onClick={(e) => {
+              e.preventDefault();
+              document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+            className={cn(
+              'relative flex items-center justify-center gap-2 rounded-lg px-0 py-1.5 text-[13px] transition-colors md:justify-start md:px-2.5',
+              active === id ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            {active === id && <motion.span layoutId="toc" transition={spring.snappy} className="absolute inset-0 rounded-lg bg-muted" />}
+            <Icon className="relative size-3.5" />
+            <span className="relative hidden md:inline">{label}</span>
+          </a>
+        );
+      })}
     </nav>
   );
 }
@@ -233,7 +242,7 @@ export function Options() {
 
   return (
     <div ref={scope} className="min-h-screen bg-surface/60 px-4 py-8">
-      <div className="mx-auto flex max-w-4xl gap-8">
+      <div className="mx-auto flex max-w-4xl gap-4 md:gap-8">
         <Toc active={active} />
         <div className="flex min-w-0 flex-1 flex-col gap-5">
           <header data-enter className="flex items-center gap-3">
