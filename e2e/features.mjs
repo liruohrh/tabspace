@@ -2209,6 +2209,29 @@ try {
     check(await startupRow.isVisible(), '设置页「首次询问的选择」里有「重新打开浏览器时」');
     const shown = (await startupRow.getByRole('combobox').innerText()).trim();
     check(shown.includes('恢复上次打开的标签'), `设置页显示已保存的选择（${shown}）`);
+
+    // 左侧目录固定在内容区左边缘，滚动页面也不跟着走
+    const toc = opt.locator('nav');
+    check(await toc.isVisible(), '设置页左侧目录可见');
+    await opt.evaluate(() => window.scrollTo(0, 900));
+    await sleep(300);
+    const tocBox = await toc.boundingBox();
+    check(!!tocBox && Math.abs(tocBox.y - 32) < 2, `设置页滚动后目录仍吸顶（y=${tocBox?.y}）`);
+
+    // 窄窗口下目录仍然显示，收成图标栏并吸顶
+    const narrowOpt = await ctx.newPage();
+    await narrowOpt.setViewportSize({ width: 520, height: 640 });
+    await narrowOpt.goto(`chrome-extension://${extId}/options.html`);
+    await narrowOpt.getByRole('heading', { name: 'tabspace 设置' }).waitFor({ timeout: 5000 });
+    const narrowToc = narrowOpt.locator('nav');
+    check(await narrowToc.isVisible(), '窄窗口下设置页目录仍显示');
+    const narrowBox0 = await narrowToc.boundingBox();
+    check(!!narrowBox0 && narrowBox0.width <= 64, `窄窗口目录收成图标栏（宽 ${narrowBox0?.width}）`);
+    await narrowOpt.evaluate(() => window.scrollTo(0, 900));
+    await sleep(300);
+    const narrowBox = await narrowToc.boundingBox();
+    check(!!narrowBox && Math.abs(narrowBox.y - 32) < 2, `窄窗口滚动后目录仍吸顶（y=${narrowBox?.y}）`);
+    await narrowOpt.close();
   }
 
   // ======================================================================

@@ -13,8 +13,9 @@ import { TipLayer } from './tip-layer';
 export function renderPage(node: ReactNode, { scroll = false, toaster }: { scroll?: boolean; toaster?: Parameters<typeof Toaster>[0] } = {}) {
   bootTheme();
   if (scroll) {
+    // 页面滚动交给 html；body 不能设成 auto，否则 body 会成为不滚动的滚动容器，里面的 sticky（设置页目录）会失效
     document.documentElement.style.overflow = 'auto';
-    document.body.style.overflow = 'auto';
+    document.body.style.overflow = 'visible';
   }
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
