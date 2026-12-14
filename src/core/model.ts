@@ -96,7 +96,9 @@ export interface WindowView {
 /** 后台发起、需要侧边栏向用户询问的事项 */
 export type Ask =
   | { id: Id; type: 'linkOpenTarget'; entryId: Id; createdAt: number }
-  | { id: Id; type: 'duplicate'; entryId: Id; existingEntryId: Id; createdAt: number };
+  | { id: Id; type: 'duplicate'; entryId: Id; existingEntryId: Id; createdAt: number }
+  /** 浏览器重启后，是否恢复上次还开着的条目（首次询问型设置 startupRestore） */
+  | { id: Id; type: 'startupRestore'; createdAt: number };
 
 export interface MetaRow {
   key: string;
