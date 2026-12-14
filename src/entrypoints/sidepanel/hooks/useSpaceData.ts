@@ -29,9 +29,9 @@ export function useSpaceData(windowId: number | null, settings: Settings | null,
   );
   const rawEntries = useLiveQuery(() => (spaceId ? db.entries.where('spaceId').equals(spaceId).toArray() : []), [spaceId]) ?? [];
   const entries = useMemo(() => sortEntries(rawEntries, settings?.entrySort ?? 'custom'), [rawEntries, settings?.entrySort]);
-  // 搜索范围是所有 Space 的条目和分组
+  // 搜索范围是所有 Space 的条目；所有分组一直加载，右键「移到分组」要列出其他 Space 的分组
   const allEntries = useLiveQuery(() => (searching ? db.entries.toArray() : []), [searching]) ?? [];
-  const allGroups = useLiveQuery(() => (searching ? db.groups.toArray() : []), [searching]) ?? [];
+  const allGroups = useLiveQuery(() => db.groups.toArray(), []) ?? [];
   const asks = useLiveQuery(() => db.asks.toArray(), []) ?? [];
   // 所有 Space 的临时区条目总数
   const tempTotal =

@@ -252,6 +252,9 @@ export function Options() {
           </Section>
 
           <Section id="first-ask" title="首次询问的选择" desc="这些行为因人而异，第一次遇到时会在侧边栏询问；在这里可以改，也可以清空让它重新询问。">
+            <SettingRow label={t.startupRestoreSetting} hint={t.startupRestoreSettingHint}>
+              <ChoiceSelect value={s.startupRestore} options={askOpts('startupRestore') as [Settings['startupRestore'] & string, string][]} onChange={(v) => set({ startupRestore: v })} />
+            </SettingRow>
             <SettingRow label="切换 Space 时" hint="关闭：标签栏只留当前 Space，切回时恢复；保持：只切换侧边栏。">
               <ChoiceSelect value={s.spaceSwitchMode} options={askOpts('spaceSwitchMode') as [Settings['spaceSwitchMode'] & string, string][]} onChange={(v) => set({ spaceSwitchMode: v })} />
             </SettingRow>
