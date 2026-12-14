@@ -83,3 +83,4 @@ Chrome MV3 侧边栏插件，接管标签管理：条目是真身，Chrome 标�
 - 设置文案/提示与行为要一致：`spaceSwitchMode` 的 keep 档明确写「只切换侧边栏 / 当前标签保持不变」，close 档写「切回时恢复并切到目标 Space 的标签」；改 `switchSpace` 时同时检查 Options 提示、首次询问说明和用户文档。
 - `SpaceHeader` 的 Space 名称用 `BlurSwap` 切换，过渡期间 DOM 里会同时存在新旧两个 `span[data-tip="双击编辑 Space"]`；e2e 直接 `locator.innerText()` 会 strict mode 报错，需轮询「只剩一个且等于目标名」或等约 300–500ms 过渡结束。
 - OneTab 导出的 HTML 里，嵌套分组的链接也在父记录的 DOM 里；解析时要用 `a.closest('.tabGroup')` 判断链接归哪个分组，否则父记录会多算子分组的链接。侧边栏的「全部」、回收站是空记录，跳过。
+- `usePageEntrance` 的页面（设置页、日志页）在设置读完前会先返回 `null`，此时 `useGSAP` 的 `scope.current` 还是空的；在动画回调里先用 `if (!scope.current) return` 拦住，否则 `gsap.utils.toArray()` 走 scope selector 会在控制台报 `Invalid scope`。`e2e/i18n.mjs` 会检查设置页没有控制台警告或报错。
