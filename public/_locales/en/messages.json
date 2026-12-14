@@ -1,0 +1,7 @@
+{
+  "extDescription": { "message": "Modern tab management: Spaces, groups, and closing is not removing" },
+  "actionTitle": { "message": "Open tabspace" },
+  "cmdFocusSearch": { "message": "Open the side panel and focus search" },
+  "cmdKeepCurrent": { "message": "Keep the current tab (Temp → group)" },
+  "cmdTogglePalette": { "message": "Open the quick switcher overlay on a web page (enable in Settings)" }
+}

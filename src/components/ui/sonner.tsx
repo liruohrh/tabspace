@@ -1,10 +1,11 @@
 import { CircleCheckIcon, InfoIcon, Loader2Icon, OctagonXIcon, TriangleAlertIcon } from 'lucide-react';
 import { Toaster as Sonner, type ToasterProps } from 'sonner';
 import { useIsDark } from '@/hooks/useIsDark';
-import { t } from '@/i18n/zh';
+import { t, useLanguage } from '@/i18n';
 
 // 原版用 next-themes 取主题；插件页面的主题由 src/theme 管理，这里直接读 <html class="dark">
 const Toaster = ({ toastOptions, ...props }: ToasterProps) => {
+  useLanguage();
   const dark = useIsDark();
   return (
     <Sonner

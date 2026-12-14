@@ -1,0 +1,7 @@
+{
+  "extDescription": { "message": "现代化标签管理：Space、分组，关闭不等于移除" },
+  "actionTitle": { "message": "打开 tabspace" },
+  "cmdFocusSearch": { "message": "打开侧边栏并聚焦搜索" },
+  "cmdKeepCurrent": { "message": "留下当前标签（临时 → 分组）" },
+  "cmdTogglePalette": { "message": "在网页上打开快速切换浮层（需在设置中启用）" }
+}

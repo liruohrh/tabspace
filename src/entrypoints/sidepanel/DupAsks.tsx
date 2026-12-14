@@ -5,7 +5,7 @@ import { spring } from '@/components/motion/springs';
 import { Button } from '@/components/ui/button';
 import { call } from '@/core/messages';
 import type { Ask } from '@/core/model';
-import { t } from '@/i18n/zh';
+import { t } from '@/i18n';
 
 /** 打开了已存在的网址：在底部逐条提示，选择跳到已有条目或保留两个 */
 export function DupAsks({ asks, windowId }: { asks: Ask[]; windowId: number }) {

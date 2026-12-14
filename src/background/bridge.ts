@@ -7,6 +7,7 @@
  * - 只能调用白名单里的方法，没有执行任意代码的能力。
  */
 import type { Settings } from '../core/settings';
+import { t } from '../i18n/runtime';
 
 const TOKEN_KEY = 'bridgeToken';
 
@@ -77,7 +78,7 @@ export class Bridge {
       ws.send(JSON.stringify({ type: 'hello', extId: chrome.runtime.id, version: chrome.runtime.getManifest().version }));
       // 定期发消息：Chrome 116+ 中 WebSocket 活动会让 service worker 保持存活
       this.ping = setInterval(() => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ type: 'ping' })), 20_000);
-      await this.log('info', `调试桥已连接 127.0.0.1:${this.port}`);
+      await this.log('info', t.backgroundLogs.bridgeConnected(this.port));
     };
     ws.onmessage = async (ev) => {
       let msg: { id?: number; token?: string; method?: string; params?: unknown };
@@ -89,8 +90,8 @@ export class Bridge {
       if (msg.id === undefined || !msg.method) return;
       const reply = (body: object) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ id: msg.id, ...body }));
       if (msg.token !== (await getBridgeToken())) {
-        await this.log('warn', `调试桥拒绝了令牌不正确的请求：${msg.method}`);
-        return reply({ ok: false, error: '令牌不正确' });
+        await this.log('warn', t.backgroundLogs.bridgeBadToken(msg.method));
+        return reply({ ok: false, error: t.errors.tokenInvalid });
       }
       try {
         reply({ ok: true, result: (await this.handle(msg.method, msg.params)) ?? null });
@@ -103,7 +104,7 @@ export class Bridge {
       this.ws = null;
       if (this.wasConnected) {
         this.wasConnected = false;
-        void this.log('info', '调试桥已断开，稍后自动重连');
+        void this.log('info', t.backgroundLogs.bridgeDisconnected);
       }
       this.scheduleRetry();
     };

@@ -3,7 +3,7 @@ import { IconButton } from '@/components/app/icon-button';
 import { SpaceIconView } from '@/components/app/space-icon';
 import { BlurSwap } from '@/components/motion/BlurSwap';
 import type { Space } from '@/core/model';
-import { t } from '@/i18n/zh';
+import { t } from '@/i18n';
 import type { Counts } from './hooks/useSpaceData';
 import { Stat } from './Stat';
 

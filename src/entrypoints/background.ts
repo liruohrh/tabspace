@@ -7,15 +7,21 @@ import { Engine, type BootKind, type ChromeLike } from '../background/engine';
 import { syncPaletteRegistration } from '../background/palette';
 import { Bridge, getBridgeToken, resetBridgeToken } from '../background/bridge';
 import { applyUiMode, ensureUiTab, isOwnUi } from '../background/uiTab';
+import { applyLanguage, t } from '../i18n/runtime';
 
 export default defineBackground({
   type: 'module',
   main() {
     let settings: Settings = DEFAULT_SETTINGS;
-    const settingsReady = loadSettings().then((s) => (settings = s));
+    const settingsReady = loadSettings().then((s) => {
+      settings = s;
+      applyLanguage(s.language);
+      return s;
+    });
     onSettingsChanged((s) => {
       const prev = settings;
       settings = s;
+      applyLanguage(s.language);
       if (s.uiMode !== prev.uiMode) void applyUiMode(s, prev.uiMode);
       void syncPaletteRegistration(s.paletteEnabled);
       bridge.sync(s);
@@ -86,10 +92,10 @@ export default defineBackground({
             setTimeout(() => chrome.runtime.reload(), 200);
             return 'reloading';
           default: {
-            if (!allowedCmds.has(method)) throw new Error('未知方法 ' + method);
+            if (!allowedCmds.has(method)) throw new Error(t.errors.unknownMethod(method));
             const args = Array.isArray(params) ? params : [];
             const fn = (engine as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[method];
-            await engine.log('info', 'bridge', `调试桥执行命令：${method}`, args);
+            await engine.log('info', 'bridge', t.backgroundLogs.bridgeCommand(method), args);
             return engine.run(() => fn.apply(engine, args));
           }
         }
@@ -148,11 +154,11 @@ export default defineBackground({
     chrome.runtime.onMessage.addListener((msg: CommandMessage, sender, sendResponse) => {
       if (msg?.kind !== 'cmd' || sender.id !== chrome.runtime.id) return;
       if (!allowed.has(msg.name)) {
-        sendResponse({ ok: false, error: '未知命令 ' + msg.name } satisfies CommandResponse);
+        sendResponse({ ok: false, error: t.errors.unknownCommand(msg.name) } satisfies CommandResponse);
         return;
       }
       const fn = (engine as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[msg.name];
-      void engine.log('debug', 'cmd', `命令：${msg.name}`, msg.args);
+      void engine.log('debug', 'cmd', t.backgroundLogs.command(msg.name), msg.args);
       engine
         .run(() => fn.apply(engine, msg.args))
         .then(
@@ -183,7 +189,7 @@ export default defineBackground({
 
     // ---- 地址栏：输入 t + 空格 ----
     const escapeXml = (s: string) => s.replace(/[<>&'"]/g, (c) => `&#${c.charCodeAt(0)};`);
-    chrome.omnibox.setDefaultSuggestion({ description: '在 tabspace 中搜索条目' });
+    chrome.omnibox.setDefaultSuggestion({ description: t.errors.omniboxHint });
     chrome.omnibox.onInputChanged.addListener(async (text, suggest) => {
       const entries = await db.entries.toArray();
       const hits = searchEntries(entries, text, { limit: 8 });

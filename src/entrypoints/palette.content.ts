@@ -1,6 +1,8 @@
 import { defineContentScript } from '#imports';
 import themesCss from '@/styles/themes.css?raw';
-import { loadSettings } from '@/core/settings';
+import type { Settings } from '@/core/settings';
+import { loadSettings, onSettingsChanged } from '@/core/settings';
+import { applyLanguage, t } from '@/i18n/runtime';
 
 /** 主题变量原本挂在 <html> 上（:root[data-theme] / .dark）；浮层在 Shadow DOM 里，改挂到浮层自己的根元素 */
 const SHADOW_THEMES = themesCss.replaceAll(':root', '.ts-root');
@@ -17,6 +19,15 @@ export default defineContentScript({
     (window as unknown as { __tabspacePalette?: boolean }).__tabspacePalette = true;
 
     let host: HTMLDivElement | null = null;
+    let cachedSettings: Settings | null = null;
+    void loadSettings().then((st) => {
+      cachedSettings = st;
+      applyLanguage(st.language);
+    });
+    onSettingsChanged((st) => {
+      cachedSettings = st;
+      applyLanguage(st.language);
+    });
 
     type Hit = { id: string; title: string; url: string; open: boolean };
 
@@ -27,6 +38,7 @@ export default defineContentScript({
 
     function openPalette() {
       if (host) return close();
+      if (cachedSettings) applyLanguage(cachedSettings.language);
       host = document.createElement('div');
       host.style.cssText = 'all: initial; position: fixed; inset: 0; z-index: 2147483647;';
       const root = host.attachShadow({ mode: 'closed' });
@@ -59,7 +71,7 @@ export default defineContentScript({
         <div class="ts-root"><div class="bg"><div class="box">
           <div class="head">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-            <input placeholder="搜索 tabspace 条目…" />
+            <input placeholder="${t.palette.placeholder}" />
           </div>
           <div class="list"></div>
         </div></div></div>`;
@@ -77,7 +89,7 @@ export default defineContentScript({
       let cur = 0;
       const render = () => {
         list.innerHTML = '';
-        if (!hits.length && input.value.trim()) list.innerHTML = '<div class="empty">没有匹配的条目</div>';
+        if (!hits.length && input.value.trim()) list.innerHTML = `<div class="empty">${t.palette.empty}</div>`;
         hits.forEach((h, i) => {
           const d = document.createElement('div');
           d.className = 'item' + (i === cur ? ' on' : '') + (h.open ? '' : ' closed');

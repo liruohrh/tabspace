@@ -4,7 +4,7 @@ import { IconButton } from '@/components/app/icon-button';
 import { SpaceIconView } from '@/components/app/space-icon';
 import { Separator } from '@/components/ui/separator';
 import type { Space } from '@/core/model';
-import { t } from '@/i18n/zh';
+import { t } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 interface Props {

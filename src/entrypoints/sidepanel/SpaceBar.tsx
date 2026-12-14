@@ -9,7 +9,7 @@ import { spring } from '@/components/motion/springs';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import type { Space } from '@/core/model';
 import { useLatest } from '@/hooks/useLatest';
-import { t } from '@/i18n/zh';
+import { t } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { endDrag, getDrag, onNativeDragEnd, startDrag } from './list/dnd';
 import { SpacePicker } from './SpacePicker';
@@ -202,7 +202,7 @@ export function SpaceBar(p: Props) {
   const spaceButton = (s: Space, i: number) => {
     const cur = s.id === p.currentId;
     const label = s.id === layoutCur ? '' : labelOf(s.name, p.label ?? 'name');
-    const tip = `${s.name}${i < 9 ? `（Alt+${i + 1}）` : ''}${cur ? '，双击编辑' : ''}`;
+    const tip = t.spaceBarTip(s.name, i < 9 ? i + 1 : null, cur);
     return (
       <SpaceDrop key={s.id} id={s.id}>
         {(dropRef, kitOver) => {

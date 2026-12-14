@@ -41,6 +41,8 @@ export async function launch({ viewport = { width: 1200, height: 800 } } = {}) {
       defaultViewport: null,
       args: [
         `--window-size=${viewport.width},${viewport.height}`,
+        // 界面文案的 e2e 断言都是中文；固定浏览器语言，避免自动语言跟随影响到测试
+        '--lang=zh-CN',
         // 无界面 Chrome 默认声明“没有可悬停的指针”，Tailwind 的 hover 样式（@media (hover: hover)）就不会生效；
         // 和 Playwright 自己启动时一样，把指针设备声明为鼠标
         '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4',
@@ -57,7 +59,8 @@ export async function launch({ viewport = { width: 1200, height: 800 } } = {}) {
     ctx = await chromium.launchPersistentContext(userDir, {
       executablePath: CHROMIUM,
       headless: true,
-      args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
+      locale: 'zh-CN',
+      args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`, '--lang=zh-CN'],
       viewport,
     });
     closeAll = () => ctx.close();

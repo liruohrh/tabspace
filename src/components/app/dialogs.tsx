@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { t } from '@/i18n/zh';
+import { t, useLanguage } from '@/i18n';
 import { spring } from '../motion/springs';
 
 /**
@@ -29,6 +29,7 @@ const Ctx = createContext<Dialogs | null>(null);
 export const useDialogs = () => useContext(Ctx)!;
 
 export function DialogHost({ children }: { children: ReactNode }) {
+  useLanguage();
   const [req, setReq] = useState<Req | null>(null);
   // 关闭时保留最后一次的内容，好让退场动画显示的还是它
   const [last, setLast] = useState<Req | null>(null);

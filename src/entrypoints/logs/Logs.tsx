@@ -20,21 +20,12 @@ import type { LogCat, LogEntry, LogLevel } from '@/core/model';
 import { canDiscard } from '@/core/policy';
 import { saveSettings } from '@/core/settings';
 import { useSettings } from '@/hooks/useSettings';
+import { getLocale, t, useLanguage } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 type Status = CommandResult<'reclaimStatus'>[number];
 
 const LEVELS: LogLevel[] = ['debug', 'info', 'warn', 'error'];
-const CATS: Record<LogCat, string> = {
-  boot: '启动',
-  reclaim: '回收',
-  event: '标签事件',
-  cmd: '命令',
-  space: 'Space',
-  restore: '恢复对应',
-  engine: '引擎',
-  bridge: '调试桥',
-};
 const LEVEL_CLS: Record<LogLevel, string> = {
   error: 'text-destructive',
   warn: 'text-warning',
@@ -44,35 +35,36 @@ const LEVEL_CLS: Record<LogLevel, string> = {
 
 function dur(ms: number) {
   const m = Math.round(Math.abs(ms) / 60000);
-  if (m < 1) return '不到 1 分钟';
-  if (m < 60) return `${m} 分钟`;
+  if (m < 1) return t.logsPage.duration.lessThanMinute;
+  if (m < 60) return t.logsPage.duration.minutes(m);
   const h = Math.floor(m / 60);
-  return h < 24 ? `${h} 小时${m % 60 ? ` ${m % 60} 分钟` : ''}` : `${Math.floor(h / 24)} 天 ${h % 24} 小时`;
+  return h < 24 ? t.logsPage.duration.hours(h, m % 60) : t.logsPage.duration.days(Math.floor(h / 24), h % 24);
 }
 
 function nextStep(x: Status): { text: string; tone: 'muted' | 'soon' | 'skip' } {
+  const n = t.logsPage.nextStep;
   switch (x.reason) {
     case 'active':
-      return { text: '当前激活的标签，不回收', tone: 'skip' };
+      return { text: n.active, tone: 'skip' };
     case 'audible':
-      return { text: '正在播放声音，不回收', tone: 'skip' };
+      return { text: n.audible, tone: 'skip' };
     case 'pinned':
-      return { text: 'Chrome 固定标签，不回收', tone: 'skip' };
+      return { text: n.pinned, tone: 'skip' };
     case 'keepAlive':
-      return { text: '已保活（条目 / 分组 / Space / 域名规则）', tone: 'skip' };
+      return { text: n.keepAlive, tone: 'skip' };
     case 'not-web':
-      return { text: '非网页不休眠' + (x.closeInMs !== null ? `；${dur(x.closeInMs)}后自动关闭` : ''), tone: 'muted' };
+      return { text: n.notWeb(x.closeInMs !== null ? dur(x.closeInMs) : null), tone: 'muted' };
     case 'disabled':
-      return { text: '自动休眠和自动关闭都未开启', tone: 'muted' };
+      return { text: n.disabled, tone: 'muted' };
     case 'discarded':
-      return { text: x.closeInMs !== null ? `已休眠；${dur(x.closeInMs)}后自动关闭` : '已休眠', tone: 'muted' };
+      return { text: n.discarded(x.closeInMs !== null ? dur(x.closeInMs) : null), tone: 'muted' };
     case 'due':
-      return { text: x.action === 'close' ? '已到期，下次检查时关闭' : '已到期，下次检查时休眠', tone: 'soon' };
+      return { text: x.action === 'close' ? n.dueClose : n.dueDiscard, tone: 'soon' };
     default: {
       const parts = [];
-      if (x.discardInMs !== null) parts.push(`${dur(x.discardInMs)}后休眠`);
-      if (x.closeInMs !== null) parts.push(`${dur(x.closeInMs)}后关闭`);
-      return { text: parts.join('，') || '—', tone: x.discardInMs !== null && x.discardInMs < 5 * 60000 ? 'soon' : 'muted' };
+      if (x.discardInMs !== null) parts.push(n.sleepIn(dur(x.discardInMs)));
+      if (x.closeInMs !== null) parts.push(n.closeIn(dur(x.closeInMs)));
+      return { text: parts.join(n.listSeparator) || '—', tone: x.discardInMs !== null && x.discardInMs < 5 * 60000 ? 'soon' : 'muted' };
     }
   }
 }
@@ -88,6 +80,7 @@ function Metric({ label, value, tone }: { label: string; value: number; tone?: s
 }
 
 export function Logs() {
+  const lang = useLanguage();
   const s = useSettings();
   const [tab, setTab] = useState<'status' | 'logs'>(() => (location.hash === '#logs' ? 'logs' : 'status'));
   const [status, setStatus] = useState<Status[]>([]);
@@ -99,6 +92,9 @@ export function Logs() {
   const [open, setOpen] = useState<number | null>(null);
   const scope = useRef<HTMLDivElement>(null);
   usePageEntrance(scope, [!!s]);
+  useEffect(() => {
+    document.title = t.logsPage.title;
+  }, [lang]);
 
   useEffect(() => {
     location.hash = tab;
@@ -134,6 +130,8 @@ export function Logs() {
   }, [logs, minLevel, cat, q]);
 
   if (!s) return null;
+  const L = t.logsPage;
+  const CATS = L.cats;
 
   const counts = {
     open: status.length,
@@ -155,11 +153,11 @@ export function Logs() {
         <header data-enter className="flex items-center gap-3">
           <img src="/icon/48.png" alt="" className="size-9 rounded-xl shadow-soft" />
           <div className="flex-1">
-            <h1 className="text-lg font-semibold tracking-tight">tabspace 日志与调试</h1>
-            <p className="text-xs text-muted-foreground">每个标签离自动休眠还有多久、为什么不被回收，以及后台的全部日志。</p>
+            <h1 className="text-lg font-semibold tracking-tight">{L.title}</h1>
+            <p className="text-xs text-muted-foreground">{L.subtitle}</p>
           </div>
           <label className="flex items-center gap-2 text-[13px]">
-            调试模式
+            {L.debugMode}
             <Switch checked={s.debugMode} onCheckedChange={(v) => void saveSettings({ debugMode: v })} />
           </label>
         </header>
@@ -171,10 +169,10 @@ export function Logs() {
               <span className="flex size-6 items-center justify-center rounded-md bg-accent text-accent-foreground">
                 <Plug className="size-3.5" />
               </span>
-              本地调试桥
+              {L.bridgeTitle}
               <Switch checked={s.bridgeEnabled} onCheckedChange={(v) => void saveSettings({ bridgeEnabled: v })} />
               <span className="flex items-center gap-1.5 text-xs font-normal text-muted-foreground">
-                端口
+                {L.bridgePort}
                 <Input
                   type="number"
                   value={s.bridgePort}
@@ -185,27 +183,31 @@ export function Logs() {
               {s.bridgeEnabled && (
                 <Badge variant={bridge?.connected ? 'default' : 'secondary'} className={cn('gap-1.5', bridge?.connected && 'bg-success text-white')}>
                   <span className={cn('size-1.5 rounded-full', bridge?.connected ? 'animate-pulse bg-white' : 'bg-muted-foreground')} />
-                  {bridge?.connected ? '已连接' : '未连接（每 5 秒重试）'}
+                  {bridge?.connected ? L.bridgeConnected : L.bridgeDisconnected}
                 </Badge>
               )}
             </CardTitle>
             <CardDescription className="text-xs leading-relaxed">
-              开启后，插件会连接本机 <code className="rounded bg-muted px-1">node tools/bridge.mjs serve</code> 启动的服务，让本机工具（比如 Claude Code）读取状态、日志并执行 tabspace 自己的命令。
-              只连接 127.0.0.1，每个请求都必须带下面的令牌，且不能执行任意代码。不用时请关掉。
+              {L.bridgeDescPrefix}
+              <code className="rounded bg-muted px-1">node tools/bridge.mjs serve</code>
+              {L.bridgeDescMiddle}
+              {L.bridgeDescSuffix}
             </CardDescription>
           </CardHeader>
           {s.bridgeEnabled && bridge && (
             <CardContent className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="text-muted-foreground">令牌</span>
+              <span className="text-muted-foreground">{L.token}</span>
               <code className="rounded-md bg-muted px-2 py-1 font-mono">{bridge.token}</code>
               <Button size="xs" variant="outline" onClick={() => void navigator.clipboard.writeText(bridge.token)}>
-                <Copy data-icon="inline-start" /> 复制
+                <Copy data-icon="inline-start" /> {L.copy}
               </Button>
               <Button size="xs" variant="ghost" onClick={async () => setBridge(await chrome.runtime.sendMessage({ kind: 'bridge-reset-token' }))}>
-                重新生成
+                {L.regenerate}
               </Button>
               <span className="text-muted-foreground">
-                写入项目根目录的 <code className="rounded bg-muted px-1">.bridge-token</code> 文件
+                {L.tokenFilePrefix}
+                <code className="rounded bg-muted px-1">.bridge-token</code>
+                {L.tokenFileSuffix}
               </span>
             </CardContent>
           )}
@@ -217,8 +219,8 @@ export function Logs() {
             value={tab}
             onChange={setTab}
             items={[
-              { value: 'status', label: <><Activity /> 休眠状态</> },
-              { value: 'logs', label: <><ScrollText /> {`日志（${logs.length}）`}</> },
+              { value: 'status', label: <><Activity /> {L.tabs.status}</> },
+              { value: 'logs', label: <><ScrollText /> {L.tabs.logs(logs.length)}</> },
             ]}
           />
         </div>
@@ -235,17 +237,20 @@ export function Logs() {
             {tab === 'status' ? (
               <>
                 <Card className="flex-row flex-wrap items-center gap-8 px-5 py-4 shadow-soft">
-                  <Metric label="已打开" value={counts.open} />
-                  <Metric label="已休眠" value={counts.sleeping} tone="text-info" />
-                  <Metric label="不回收" value={counts.exempt} tone="text-success" />
+                  <Metric label={L.metrics.open} value={counts.open} />
+                  <Metric label={L.metrics.sleeping} value={counts.sleeping} tone="text-info" />
+                  <Metric label={L.metrics.exempt} value={counts.exempt} tone="text-success" />
                   <div className="flex flex-col gap-0.5 text-xs text-muted-foreground">
-                    <span>自动休眠：{s.autoDiscard.enabled ? `闲置 ${s.autoDiscard.minutes} 分钟` : '关'}</span>
-                    <span>自动关闭：{s.autoClose.enabled ? `闲置 ${s.autoClose.hours} 小时` : '关'} · 每分钟检查一次</span>
+                    <span>{s.autoDiscard.enabled ? L.auto.discardOn(s.autoDiscard.minutes) : L.auto.discardOff}</span>
+                    <span>
+                      {s.autoClose.enabled ? L.auto.closeOn(s.autoClose.hours) : L.auto.closeOff}
+                      {L.auto.everyMinute}
+                    </span>
                   </div>
                   <span className="flex-1" />
                   <div className="flex gap-2">
                     <Button variant="outline" size="sm" onClick={() => void refreshStatus()}>
-                      <RefreshCw data-icon="inline-start" /> 刷新
+                      <RefreshCw data-icon="inline-start" /> {L.refresh}
                     </Button>
                     <Button
                       size="sm"
@@ -261,7 +266,7 @@ export function Logs() {
                       }}
                     >
                       <RefreshCw data-icon="inline-start" className={cn(busy && 'animate-spin')} />
-                      立即执行一次回收检查
+                      {L.reclaimNow}
                     </Button>
                   </div>
                 </Card>
@@ -269,10 +274,10 @@ export function Logs() {
                   <Table className="table-fixed text-[13px]">
                     <TableHeader className="bg-muted/50">
                       <TableRow>
-                        <TableHead className="px-4">标签</TableHead>
-                        <TableHead className="w-20">状态</TableHead>
-                        <TableHead className="w-28">已闲置</TableHead>
-                        <TableHead className="w-[34%]">接下来</TableHead>
+                        <TableHead className="px-4">{L.columns.tab}</TableHead>
+                        <TableHead className="w-20">{L.columns.status}</TableHead>
+                        <TableHead className="w-28">{L.columns.idle}</TableHead>
+                        <TableHead className="w-[34%]">{L.columns.next}</TableHead>
                         <TableHead className="w-24" />
                       </TableRow>
                     </TableHeader>
@@ -293,11 +298,11 @@ export function Logs() {
                               <TableCell>
                                 {x.discarded ? (
                                   <span className="inline-flex items-center gap-1 text-muted-foreground">
-                                    <Moon size={12} /> 休眠
+                                    <Moon size={12} /> {L.state.sleeping}
                                   </span>
                                 ) : (
                                   <span className="inline-flex items-center gap-1.5">
-                                    <span className="size-1.5 rounded-full bg-success" /> 运行中
+                                    <span className="size-1.5 rounded-full bg-success" /> {L.state.running}
                                   </span>
                                 )}
                               </TableCell>
@@ -315,7 +320,7 @@ export function Logs() {
                                       await refreshStatus();
                                     }}
                                   >
-                                    立即休眠
+                                    {L.sleepNow}
                                   </Button>
                                 )}
                               </TableCell>
@@ -325,17 +330,14 @@ export function Logs() {
                       {!status.length && (
                         <TableRow>
                           <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">
-                            没有已打开的标签
+                            {L.emptyStatus}
                           </TableCell>
                         </TableRow>
                       )}
                     </TableBody>
                   </Table>
                 </Card>
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  “已闲置”从标签最后一次被激活算起。当前激活、正在播放声音、Chrome 固定的标签和保活的条目不会被回收；about:、chrome:// 等非网页标签不休眠。
-                  休眠或失败的结果都会写进“日志”。
-                </p>
+                <p className="text-xs leading-relaxed text-muted-foreground">{L.statusNote}</p>
               </>
             ) : (
               <>
@@ -344,31 +346,31 @@ export function Logs() {
                     value={minLevel}
                     onChange={(v) => setMinLevel(v ?? 'info')}
                     options={[
-                      ['debug', '全部（含调试）'],
-                      ['info', '信息及以上'],
-                      ['warn', '警告及以上'],
-                      ['error', '仅错误'],
+                      ['debug', L.filters.levels.all],
+                      ['info', L.filters.levels.info],
+                      ['warn', L.filters.levels.warn],
+                      ['error', L.filters.levels.error],
                     ]}
                   />
-                  <ChoiceSelect<LogCat> value={cat || undefined} onChange={(v) => setCat(v ?? '')} options={[['', '全部类别'], ...(Object.entries(CATS) as [LogCat, string][])]} />
+                  <ChoiceSelect<LogCat> value={cat || undefined} onChange={(v) => setCat(v ?? '')} options={[['', L.filters.allCats], ...(Object.entries(CATS) as [LogCat, string][])]} />
                   <label className="flex h-7 min-w-40 flex-1 items-center gap-1.5 rounded-lg border border-input bg-card px-2 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/30 dark:bg-input/30">
                     <Search className="size-3.5 text-muted-foreground" />
-                    <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="筛选…" className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-muted-foreground" />
+                    <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={L.filters.placeholder} className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-muted-foreground" />
                   </label>
                   <Button variant="outline" size="sm" onClick={exportLogs}>
-                    <Download data-icon="inline-start" /> 导出
+                    <Download data-icon="inline-start" /> {L.export}
                   </Button>
                   <Button variant="ghost" size="sm" onClick={() => void call('clearLogs')}>
-                    <Eraser data-icon="inline-start" /> 清空
+                    <Eraser data-icon="inline-start" /> {L.clear}
                   </Button>
                 </div>
-                {!s.debugMode && <p className="text-xs text-muted-foreground">提示：打开右上角“调试模式”后，每个标签事件、每分钟的回收检查都会记录下来。</p>}
+                {!s.debugMode && <p className="text-xs text-muted-foreground">{L.debugHint}</p>}
                 <Card className="gap-0 overflow-hidden py-0 font-mono text-xs shadow-soft">
                   {shown.slice(0, 1000).map((l: LogEntry) => (
                     <div key={l.id} className="border-t first:border-t-0">
                       <button className="flex w-full items-start gap-2 px-4 py-1.5 text-left transition-colors hover:bg-muted/60" onClick={() => setOpen(open === l.id ? null : l.id!)}>
-                        <span className="shrink-0 text-muted-foreground tabular-nums">{new Date(l.ts).toLocaleTimeString('zh-CN', { hour12: false })}</span>
-                        <span className={cn('w-10 shrink-0', LEVEL_CLS[l.level])}>{l.level}</span>
+                        <span className="shrink-0 text-muted-foreground tabular-nums">{new Date(l.ts).toLocaleTimeString(getLocale(), { hour12: false })}</span>
+                        <span className={cn('w-10 shrink-0', LEVEL_CLS[l.level])}>{L.levels[l.level]}</span>
                         <span className="w-16 shrink-0 text-muted-foreground">{CATS[l.cat] ?? l.cat}</span>
                         <span className="min-w-0 flex-1 font-sans text-[13px] break-all whitespace-pre-wrap">{l.msg}</span>
                       </button>
@@ -387,7 +389,7 @@ export function Logs() {
                       </AnimatePresence>
                     </div>
                   ))}
-                  {!shown.length && <div className="px-4 py-8 text-center font-sans text-muted-foreground">没有日志</div>}
+                  {!shown.length && <div className="px-4 py-8 text-center font-sans text-muted-foreground">{L.emptyLogs}</div>}
                 </Card>
               </>
             )}
