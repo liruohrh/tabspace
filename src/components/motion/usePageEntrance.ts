@@ -13,6 +13,8 @@ export function usePageEntrance(scope: RefObject<HTMLElement | null>, deps: unkn
     () => {
       const mm = gsap.matchMedia();
       mm.add('(prefers-reduced-motion: no-preference)', () => {
+        // 页面读完数据前可能还渲染成 null，此时 scope 没有挂上；继续选元素会让 GSAP 报 Invalid scope
+        if (!scope.current) return;
         const items = gsap.utils.toArray<HTMLElement>('[data-enter]');
         if (!items.length) return;
         gsap.from(items, { y: 14, opacity: 0, duration: 0.55, ease: 'power3.out', stagger: 0.05, clearProps: 'transform,opacity' });

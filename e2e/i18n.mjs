@@ -11,6 +11,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 try {
   await sleep(700);
   const opt = await ctx.newPage();
+  // 设置页读取设置前先渲染成空，页面入场动画不能用空 scope 选元素（GSAP 会报 Invalid scope）
+  const optProblems = [];
+  opt.on('console', (m) => (m.type() === 'warning' || m.type() === 'error') && optProblems.push(m.text()));
+  opt.on('pageerror', (e) => optProblems.push(e.message));
   await opt.goto(`chrome-extension://${extId}/options.html`);
   await opt.getByRole('heading', { name: 'tabspace 设置' }).waitFor({ timeout: 5000 });
   check((await opt.title()) === 'tabspace 设置', '默认跟随浏览器语言，显示中文设置页');
@@ -64,6 +68,7 @@ try {
   await sleep(400);
   check((await opt.evaluate(() => chrome.storage.sync.get('settings').then((r) => r.settings?.language))) === 'auto', '可以改回跟随浏览器');
   check(await opt.getByRole('heading', { name: 'tabspace 设置' }).isVisible(), '跟随浏览器时显示浏览器语言对应的中文');
+  check(!optProblems.length, `设置页没有控制台警告或报错${optProblems.length ? `（${optProblems.join(' | ')}）` : ''}`);
 } catch (e) {
   failures++;
   console.error(e);
