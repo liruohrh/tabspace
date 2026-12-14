@@ -50,6 +50,7 @@ export const zh = {
   spaceOrderChanged: '已调整 Space 顺序',
   mergedGroupTo: (source: string, target: string) => `已把分组「${source}」并入「${target}」`,
   help: '使用帮助',
+  helpOutline: '文档大纲',
   tempToDefault: '全部移到默认分组',
   tempToNewGroup: '全部移入新分组…',
   keepAliveGroup: '保活整个分组（不自动休眠/关闭）',

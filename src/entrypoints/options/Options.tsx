@@ -22,6 +22,7 @@ import { call } from '@/core/messages';
 import { type FirstAskKey, type Settings, type SortMode, loadSettings, replaceSettings, saveSettings } from '@/core/settings';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useSettings } from '@/hooks/useSettings';
+import { type ScrollSpy, createScrollSpy } from '@/lib/scroll-spy';
 import { t, useLanguage } from '@/i18n';
 import { cn } from '@/lib/utils';
 
@@ -102,64 +103,21 @@ function Toc({ active, onSelect }: { active: SectionId; onSelect: (id: SectionId
 /** ready：分区渲染出来之后才能观察（设置读取完之前页面是空的） */
 function useScrollSpy(ready: boolean) {
   const [active, setActive] = useState<SectionId>('appearance');
-  /** 点击目录后先固定点击项，平滑滚动期间不让滚动侦测改掉它 */
-  const pinned = useRef(false);
-  const unlock = useRef(0);
-
-  const select = (id: SectionId) => {
-    setActive(id);
-    pinned.current = true;
-    window.clearTimeout(unlock.current);
-    unlock.current = window.setTimeout(() => {
-      pinned.current = false;
-    }, 250);
-  };
+  const spy = useRef<ScrollSpy<SectionId> | null>(null);
 
   useEffect(() => {
     if (!ready) return;
-    let raf = 0;
-    const compute = () => {
-      raf = 0;
-      if (pinned.current) return;
-      const max = document.documentElement.scrollHeight - window.innerHeight;
-      // 最后几个分区滚不到视口上方，滚到底时高亮最后一项
-      if (max > 0 && window.scrollY >= max - 2) return setActive(SECTIONS[SECTIONS.length - 1].id);
-      const line = window.innerHeight * 0.25;
-      let current: SectionId = SECTIONS[0].id;
-      for (const { id } of SECTIONS) {
-        const el = document.getElementById(id);
-        if (!el) continue;
-        if (el.getBoundingClientRect().top <= line) current = id;
-        else break;
-      }
-      setActive(current);
-    };
-    const onScroll = () => {
-      if (pinned.current) {
-        // 平滑滚动期间每次滚动都推迟解锁，停下后才允许滚动侦测接管
-        window.clearTimeout(unlock.current);
-        unlock.current = window.setTimeout(() => {
-          pinned.current = false;
-        }, 150);
-        return;
-      }
-      if (!raf) raf = requestAnimationFrame(compute);
-    };
-    const onResize = () => {
-      if (!raf) raf = requestAnimationFrame(compute);
-    };
-    window.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('resize', onResize);
-    compute();
+    spy.current = createScrollSpy<SectionId>({
+      ids: SECTIONS.map((s) => s.id),
+      onChange: (id) => setActive(id),
+    });
     return () => {
-      window.removeEventListener('scroll', onScroll);
-      window.removeEventListener('resize', onResize);
-      window.clearTimeout(unlock.current);
-      if (raf) cancelAnimationFrame(raf);
+      spy.current?.destroy();
+      spy.current = null;
     };
   }, [ready]);
 
-  return { active, select };
+  return { active, select: (id: SectionId) => spy.current?.select(id) };
 }
 
 export function Options() {
