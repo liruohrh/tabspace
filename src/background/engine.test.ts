@@ -1,13 +1,40 @@
 import { describe, expect, it } from 'vitest';
 import { searchIcons } from '../core/autoStyle';
 import { NO_TAB } from '../core/model';
+import type { Settings } from '../core/settings';
 import { parseOneTabHtmlForTest, readFixture } from '../test/fixtures';
 import { FakeChrome, makeHarness } from '../test/harness';
+
+type Harness = Awaited<ReturnType<typeof makeHarness>>;
 
 async function installed(opts: Parameters<typeof makeHarness>[0] = {}) {
   const fake = opts.chrome ?? new FakeChrome();
   const h = await makeHarness({ ...opts, chrome: fake });
   return h;
+}
+
+/**
+ * 模拟浏览器重启：换一个新的 FakeChrome（tabId / windowId 全变），沿用同一个 DB 和同一份设置。
+ * seed 里放 Chrome 自己恢复回来的标签；剩下的由 engine.boot('startup') 处理。
+ */
+async function restart(h: Harness, seed: (fake: FakeChrome) => void, settings: Partial<Settings> = {}) {
+  const fake2 = new FakeChrome();
+  fake2.nextTabId = 100;
+  fake2.nextWinId = 50;
+  seed(fake2);
+  const h2 = await makeHarness({ chrome: fake2, dbName: h.db.name, settings });
+  return { h2, fake2 };
+}
+
+/** 读出待恢复快照（meta 里存的是 JSON 字符串） */
+async function pendingSnapshot(h: Harness) {
+  const row = await h.db.meta.get('pendingStartupRestore');
+  if (!row) return null;
+  return JSON.parse(String(row.value)) as {
+    entries: { entryId: string; windowId: number }[];
+    windowMap: Record<string, number>;
+    windowSpaces: Record<string, string>;
+  };
 }
 
 describe('首次安装', () => {
@@ -601,5 +628,1448 @@ describe('临时区一键整理', () => {
     expect((await h.entries()).filter((e) => e.groupId === def.id)).toHaveLength(3);
     await h.cmd(() => h.engine.setGroupsCollapsed(sid, true));
     expect((await h.db.groups.where('spaceId').equals(sid).toArray()).every((g) => g.collapsed)).toBe(true);
+  });
+});
+
+describe('跨 Space 移动分组', () => {
+  async function setup() {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'https://a.com', { active: true });
+    fake.seedTab(1, 'https://g1.com');
+    fake.seedTab(1, 'https://g2.com');
+    const h = await installed({ chrome: fake });
+    await h.cmd(() => h.engine.boot('install'));
+    const work = (await h.db.spaces.toArray())[0].id;
+    const target = await h.cmd(() => h.engine.createSpace('归档', '📦'));
+    const group = await h.cmd(() => h.engine.createGroup(work, '项目'));
+    const existing = await h.cmd(() => h.engine.createGroup(target, '已有'));
+    // 让目标 Space 排在源 Space 前面，这样分组移过去后真实标签顺序会变
+    await h.cmd(() => h.engine.reorderSpace(target, work));
+    const g1 = (await h.entryByUrl('https://g1.com'))!;
+    const g2 = (await h.entryByUrl('https://g2.com'))!;
+    await h.cmd(() => h.engine.moveEntries([g1.id, g2.id], group, null));
+    await h.cmd(() => h.engine.closeEntries([g2.id]));
+    return { h, work, target, group, existing, g1, g2 };
+  }
+
+  it('普通分组移到目标 Space 末尾：条目一起移动，order / 绑定不变，窗口视图不动，真实标签顺序重排', async () => {
+    const { h, work, target, group, existing, g1, g2 } = await setup();
+    const g1Before = (await h.db.entries.get(g1.id))!;
+    const g2Before = (await h.db.entries.get(g2.id))!;
+    const groupBefore = (await h.db.groups.get(group))!;
+    await h.cmd(() => h.engine.moveGroup(group, target));
+    const moved = (await h.db.groups.get(group))!;
+    expect(moved.spaceId).toBe(target);
+    expect(moved.kind).toBe('normal');
+    expect(moved.name).toBe('项目');
+    expect(moved.icon).toEqual(groupBefore.icon);
+    expect(moved.color).toBe(groupBefore.color);
+    const targetNormals = (await h.db.groups.where('spaceId').equals(target).toArray())
+      .filter((g) => g.kind === 'normal')
+      .sort((x, y) => (x.order < y.order ? -1 : 1));
+    expect(targetNormals.map((g) => g.id)).toEqual([existing, group]);
+    expect(moved.order > (await h.db.groups.get(existing))!.order).toBe(true);
+
+    const g1After = (await h.db.entries.get(g1.id))!;
+    const g2After = (await h.db.entries.get(g2.id))!;
+    expect(g1After.spaceId).toBe(target);
+    expect(g1After.groupId).toBe(group);
+    expect(g1After.order).toBe(g1Before.order);
+    expect(g1After.tabId).toBe(g1Before.tabId);
+    expect(g1After.windowId).toBe(g1Before.windowId);
+    expect(g1After.windowId).toBe(1);
+    expect(g2After.spaceId).toBe(target);
+    expect(g2After.order).toBe(g2Before.order);
+    expect(g2After.tabId).toBe(NO_TAB);
+    // 窗口仍显示原来的 Space，不跟着切走
+    expect((await h.db.windows.get(1))!.spaceId).toBe(work);
+    // 已打开条目的窗口重新同步了真实标签顺序：目标 Space 排在前，g1 挪到 a 前面
+    expect(h.fake.urls(1)).toEqual(['https://g1.com', 'https://a.com']);
+    const logs = await h.db.logs.toArray();
+    expect(logs.some((l) => l.cat === 'space' && l.level === 'info' && l.msg.includes('移到 Space'))).toBe(true);
+  });
+
+  it('临时区 / 默认分组、同 Space、目标或分组不存在都不动', async () => {
+    const { h, work, target, group } = await setup();
+    const temp = await h.groupOf(work, 'temp');
+    const def = await h.groupOf(work, 'default');
+    const orderBefore = (await h.db.groups.get(group))!.order;
+    await h.cmd(() => h.engine.moveGroup(temp.id, target));
+    await h.cmd(() => h.engine.moveGroup(def.id, target));
+    await h.cmd(() => h.engine.moveGroup(group, work));
+    await h.cmd(() => h.engine.moveGroup(group, 'missing-space'));
+    await h.cmd(() => h.engine.moveGroup('missing-group', target));
+    expect((await h.db.groups.get(temp.id))!.spaceId).toBe(work);
+    expect((await h.db.groups.get(def.id))!.spaceId).toBe(work);
+    expect((await h.db.groups.get(group))!.spaceId).toBe(work);
+    expect((await h.db.groups.get(group))!.order).toBe(orderBefore);
+    expect((await h.entryByUrl('https://g1.com'))!.spaceId).toBe(work);
+  });
+});
+
+describe('编辑条目与刷新', () => {
+  async function setup() {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'https://a.com', { active: true });
+    fake.seedTab(1, 'https://b.com');
+    const h = await installed({ chrome: fake });
+    await h.cmd(() => h.engine.boot('install'));
+    const a = (await h.entryByUrl('https://a.com'))!;
+    const b = (await h.entryByUrl('https://b.com'))!;
+    return { h, a, b };
+  }
+
+  it('改已关闭条目的标题和网址：trim、补 https://、初始页跟随、fresh 清掉', async () => {
+    const { h, b } = await setup();
+    await h.cmd(() => h.engine.closeEntries([b.id]));
+    await h.db.entries.update(b.id, { fresh: true, initialUrl: 'https://old.example/' });
+    await h.cmd(() => h.engine.updateEntry(b.id, { title: '新标题', url: '  example.com/path  ' }));
+    let e = (await h.db.entries.get(b.id))!;
+    expect(e.title).toBe('新标题');
+    expect(e.url).toBe('https://example.com/path');
+    expect(e.initialUrl).toBe('https://example.com/path');
+    expect(e.fresh).toBe(false);
+    // 已有协议头的不再补
+    await h.cmd(() => h.engine.updateEntry(b.id, { url: 'http://plain.example/x' }));
+    e = (await h.db.entries.get(b.id))!;
+    expect(e.url).toBe('http://plain.example/x');
+    expect(e.initialUrl).toBe('http://plain.example/x');
+    // 只改标题不动网址 / 初始页
+    await h.cmd(() => h.engine.updateEntry(b.id, { title: '只改标题' }));
+    e = (await h.db.entries.get(b.id))!;
+    expect(e.title).toBe('只改标题');
+    expect(e.url).toBe('http://plain.example/x');
+    expect(e.initialUrl).toBe('http://plain.example/x');
+  });
+
+  it('改已打开条目的网址：标签跟着导航；只改标题不动网址', async () => {
+    const { h, a } = await setup();
+    await h.db.entries.update(a.id, { fresh: true });
+    await h.cmd(() => h.engine.updateEntry(a.id, { title: '只改标题' }));
+    let e = (await h.db.entries.get(a.id))!;
+    expect(e.title).toBe('只改标题');
+    expect(e.url).toBe('https://a.com');
+    expect(e.initialUrl).toBe('https://a.com');
+
+    await h.cmd(() => h.engine.updateEntry(a.id, { title: '改后标题', url: 'example.org/new' }));
+    e = (await h.db.entries.get(a.id))!;
+    expect(e.url).toBe('https://example.org/new');
+    expect(e.initialUrl).toBe('https://example.org/new');
+    expect(e.fresh).toBe(false);
+    expect(e.tabId).toBe(a.tabId);
+    expect(h.fake.tabList.find((t) => t.id === a.tabId)!.url).toBe('https://example.org/new');
+  });
+
+  it('reloadEntry：已打开才刷新；未打开返回 false 且不抛错', async () => {
+    const { h, a, b } = await setup();
+    await h.cmd(() => h.engine.closeEntries([b.id]));
+    expect(await h.cmd(() => h.engine.reloadEntry(a.id))).toBe(true);
+    expect(h.fake.reloads).toEqual([a.tabId]);
+    expect(await h.cmd(() => h.engine.reloadEntry(b.id))).toBe(false);
+    expect(await h.cmd(() => h.engine.reloadEntry('no-such-entry'))).toBe(false);
+    expect(h.fake.reloads).toEqual([a.tabId]);
+    // Chrome 报错时也不抛错
+    const reload = h.fake.tabs.reload;
+    h.fake.tabs.reload = async () => {
+      throw new Error('boom');
+    };
+    expect(await h.cmd(() => h.engine.reloadEntry(a.id))).toBe(false);
+    h.fake.tabs.reload = reload;
+  });
+});
+
+describe('在条目下方新开标签页', () => {
+  it('新条目紧跟在 entry 后面写进同一分组，绑定新标签；不产生临时幽灵条目', async () => {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'https://a.com', { active: true });
+    fake.seedTab(1, 'https://b.com');
+    fake.seedTab(1, 'https://c.com');
+    const h = await installed({ chrome: fake });
+    await h.cmd(() => h.engine.boot('install'));
+    const b = (await h.entryByUrl('https://b.com'))!;
+    await h.cmd(() => h.engine.newTabAfterEntry(b.id, 1));
+    const all = await h.entries();
+    const created = all.filter((e) => e.url.startsWith('chrome://newtab'));
+    expect(created).toHaveLength(1);
+    const n = created[0];
+    expect(n.title).toBe('新标签页');
+    expect(n.fresh).toBe(true);
+    expect(n.groupId).toBe(b.groupId);
+    expect(n.spaceId).toBe(b.spaceId);
+    expect(n.windowId).toBe(1);
+    expect(n.tabId).not.toBe(NO_TAB);
+    const c = (await h.entryByUrl('https://c.com'))!;
+    expect(n.order > b.order).toBe(true);
+    expect(n.order < c.order).toBe(true);
+    const inGroup = all.filter((e) => e.groupId === b.groupId).sort((x, y) => (x.order < y.order ? -1 : 1));
+    expect(inGroup.map((e) => e.url)).toEqual(['https://a.com', 'https://b.com', 'chrome://newtab/', 'https://c.com']);
+    // 真实标签顺序同步，新标签紧跟在 b 后面，且是激活的
+    expect(h.fake.urls(1)).toEqual(['https://a.com', 'https://b.com', 'chrome://newtab/', 'https://c.com']);
+    expect(h.fake.tabList.find((t) => t.id === n.tabId)!.active).toBe(true);
+    // 临时区没有多出幽灵条目
+    const temp = await h.groupOf(b.spaceId, 'temp');
+    expect(await h.db.entries.where('groupId').equals(temp.id).count()).toBe(0);
+  });
+
+  it('临时区条目也在它后面新开，仍留在临时区', async () => {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'https://a.com', { active: true });
+    const h = await installed({ chrome: fake });
+    await h.cmd(() => h.engine.boot('install'));
+    await h.fake.userOpen(1, 'https://t1.com');
+    await h.fake.userOpen(1, 'https://t2.com');
+    await h.settle();
+    const t1 = (await h.entryByUrl('https://t1.com'))!;
+    const t2 = (await h.entryByUrl('https://t2.com'))!;
+    const temp = await h.groupOf(t1.spaceId, 'temp');
+    await h.cmd(() => h.engine.newTabAfterEntry(t1.id, 1));
+    const created = (await h.entries()).filter((e) => e.url.startsWith('chrome://newtab'));
+    expect(created).toHaveLength(1);
+    const n = created[0];
+    expect(n.groupId).toBe(temp.id);
+    expect(n.spaceId).toBe(t1.spaceId);
+    expect(n.order > t1.order).toBe(true);
+    expect(n.order < t2.order).toBe(true);
+    expect(n.fresh).toBe(true);
+    const tempEntries = (await h.db.entries.where('groupId').equals(temp.id).toArray()).sort((x, y) => (x.order < y.order ? -1 : 1));
+    expect(tempEntries.map((e) => e.url)).toEqual(['https://t1.com', 'chrome://newtab/', 'https://t2.com']);
+    expect(h.fake.tabList.find((t) => t.id === n.tabId)!.active).toBe(true);
+  });
+
+  it('当前窗口显示的是别的 Space 时切回条目所在的 Space', async () => {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'https://a.com', { active: true });
+    const h = await installed({ chrome: fake });
+    await h.cmd(() => h.engine.boot('install'));
+    const a = (await h.entryByUrl('https://a.com'))!;
+    const others = await h.cmd(() => h.engine.createSpace('个人', '🏡'));
+    await h.cmd(() => h.engine.switchSpace(1, others, { activate: false }));
+    expect((await h.db.windows.get(1))!.spaceId).toBe(others);
+    await h.cmd(() => h.engine.newTabAfterEntry(a.id, 1));
+    const n = (await h.entries()).find((e) => e.url.startsWith('chrome://newtab'))!;
+    expect(n.groupId).toBe(a.groupId);
+    expect(n.spaceId).toBe(a.spaceId);
+    expect((await h.db.windows.get(1))!.spaceId).toBe(a.spaceId);
+    expect(h.fake.tabList.find((t) => t.id === n.tabId)!.active).toBe(true);
+  });
+});
+
+describe('Space 转为分组', () => {
+  it('merge：源 Space 全部条目并入新分组（保持显示顺序），绑定与字段保留，源 Space 删除，视图切到目标', async () => {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'https://default.com', { active: true });
+    const h = await installed({ chrome: fake });
+    await h.cmd(() => h.engine.boot('install'));
+    const work = (await h.db.spaces.toArray())[0];
+    await h.cmd(() =>
+      h.engine.updateSpace(work.id, { name: '工作', emoji: '💼', icon: { kind: 'lucide', value: 'Briefcase' }, color: '#123456' }),
+    );
+    const docGroup = await h.cmd(() => h.engine.createGroup(work.id, '文档'));
+    const emptyGroup = await h.cmd(() => h.engine.createGroup(work.id, '空组'));
+    await h.fake.userOpen(1, 'https://doc1.com');
+    await h.fake.userOpen(1, 'https://doc2.com');
+    await h.settle();
+    const doc1 = (await h.entryByUrl('https://doc1.com'))!;
+    const doc2 = (await h.entryByUrl('https://doc2.com'))!;
+    await h.cmd(() => h.engine.moveEntries([doc1.id, doc2.id], docGroup, null));
+    await h.cmd(() => h.engine.closeEntries([doc2.id]));
+    await h.fake.userOpen(1, 'https://temp.com');
+    await h.settle();
+    // 目标 Space + 已有分组 + 已有条目
+    await h.cmd(() =>
+      h.engine.importLinks({
+        spaces: [{ name: '归档', groups: [{ name: '已有', links: [{ url: 'https://old.com', title: '旧条目' }] }] }],
+      }),
+    );
+    const target = (await h.db.spaces.toArray()).find((s) => s.name === '归档')!;
+    const existing = (await h.db.groups.where('spaceId').equals(target.id).toArray()).find((g) => g.name === '已有')!;
+
+    const before = new Map((await h.entries()).map((e) => [e.id, e]));
+    const t1 = (await h.entryByUrl('https://temp.com'))!;
+    const d1 = (await h.entryByUrl('https://default.com'))!;
+    const r = await h.cmd(() => h.engine.convertSpaceToGroup(work.id, { target: { spaceId: target.id }, innerGroups: 'merge' }));
+
+    expect(r.targetSpaceId).toBe(target.id);
+    expect(r.targetSpaceName).toBe('归档');
+    expect(r.movedEntries).toBe(4);
+    expect(r.createdGroups).toBe(1); // 新分组「工作」；目标已有「已有」不新建
+
+    const main = (await h.db.groups.get(r.groupId))!;
+    expect(main.kind).toBe('normal');
+    expect(main.spaceId).toBe(target.id);
+    expect(main.name).toBe('工作');
+    expect(main.icon).toEqual({ kind: 'lucide', value: 'Briefcase' });
+    expect(main.color).toBe('#123456');
+    const targetNormals = (await h.db.groups.where('spaceId').equals(target.id).toArray())
+      .filter((g) => g.kind === 'normal')
+      .sort((x, y) => (x.order < y.order ? -1 : 1));
+    expect(targetNormals.map((g) => g.name)).toEqual(['已有', '工作']);
+    expect(targetNormals[0].id).toBe(existing.id);
+
+    // 条目：全部进新分组，保持源 Space 的显示顺序（临时区 → 默认分组 → 文档组）
+    for (const id of [t1.id, d1.id, doc1.id, doc2.id]) {
+      const e = (await h.db.entries.get(id))!;
+      expect(e.spaceId).toBe(target.id);
+      expect(e.groupId).toBe(r.groupId);
+      expect(e.tabId).toBe(before.get(id)!.tabId);
+      expect(e.windowId).toBe(before.get(id)!.windowId);
+    }
+    const inMain = (await h.db.entries.where('groupId').equals(r.groupId).toArray()).sort((x, y) => (x.order < y.order ? -1 : 1));
+    expect(inMain.map((e) => e.url)).toEqual(['https://temp.com', 'https://default.com', 'https://doc1.com', 'https://doc2.com']);
+    expect((await h.db.entries.get(doc1.id))!.tabId).not.toBe(NO_TAB);
+    expect((await h.db.entries.get(doc2.id))!.tabId).toBe(NO_TAB);
+    expect((await h.db.entries.get(doc1.id))!.initialUrl).toBe('https://doc1.com');
+
+    // 源 Space / 分组删除
+    expect(await h.db.spaces.get(work.id)).toBeUndefined();
+    expect(await h.db.groups.where('spaceId').equals(work.id).count()).toBe(0);
+    expect((await h.db.spaces.toArray()).map((s) => s.name)).toEqual(['归档']);
+    expect(await h.db.groups.get(docGroup)).toBeUndefined();
+    expect(await h.db.groups.get(emptyGroup)).toBeUndefined();
+
+    // 显示源 Space 的窗口切到目标 Space，lastSpaceId 跟着改
+    expect((await h.db.windows.get(1))!.spaceId).toBe(target.id);
+    expect((await h.db.meta.get('lastSpaceId'))!.value).toBe(target.id);
+    // 真实标签顺序按新分组同步
+    expect(h.fake.urls(1)).toEqual(['https://temp.com', 'https://default.com', 'https://doc1.com']);
+    const logs = await h.db.logs.toArray();
+    expect(
+      logs.some((l) => l.cat === 'space' && l.level === 'info' && l.msg.includes('Space「工作」转为 Space「归档」里的分组「工作」')),
+    ).toBe(true);
+  });
+
+  it('split：临时区 / 默认分组进新分组，普通分组各建「Space名-分组名」并保留图标颜色（空分组也保留）', async () => {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'https://default.com', { active: true });
+    const h = await installed({ chrome: fake });
+    await h.cmd(() => h.engine.boot('install'));
+    const work = (await h.db.spaces.toArray())[0];
+    await h.cmd(() => h.engine.updateSpace(work.id, { name: '工作', emoji: '💼', color: '#111111' }));
+    const docGroup = await h.cmd(() => h.engine.createGroup(work.id, '文档'));
+    await h.cmd(() => h.engine.updateGroup(docGroup, { icon: { kind: 'lucide', value: 'FileText' }, color: '#abcdef', keepAlive: true }));
+    await h.cmd(() => h.engine.createGroup(work.id, '空组'));
+    const toolGroup = await h.cmd(() => h.engine.createGroup(work.id, '工具'));
+    await h.fake.userOpen(1, 'https://doc1.com');
+    await h.fake.userOpen(1, 'https://doc2.com');
+    await h.fake.userOpen(1, 'https://tool.com');
+    await h.settle();
+    const doc1 = (await h.entryByUrl('https://doc1.com'))!;
+    const doc2 = (await h.entryByUrl('https://doc2.com'))!;
+    const tool = (await h.entryByUrl('https://tool.com'))!;
+    await h.cmd(() => h.engine.moveEntries([doc1.id, doc2.id], docGroup, null));
+    await h.cmd(() => h.engine.moveEntries([tool.id], toolGroup, null));
+    await h.cmd(() => h.engine.closeEntries([doc2.id]));
+    await h.fake.userOpen(1, 'https://temp.com');
+    await h.settle();
+    const target = await h.cmd(() => h.engine.createSpace('归档', '📦'));
+    const r = await h.cmd(() => h.engine.convertSpaceToGroup(work.id, { target: { spaceId: target }, innerGroups: 'split' }));
+
+    expect(r.targetSpaceId).toBe(target);
+    expect(r.targetSpaceName).toBe('归档');
+    expect(r.movedEntries).toBe(5); // temp + default + doc1 + doc2 + tool
+    expect(r.createdGroups).toBe(4); // 工作 + 工作-文档 + 工作-空组 + 工作-工具
+    const targetNormals = (await h.db.groups.where('spaceId').equals(target).toArray())
+      .filter((g) => g.kind === 'normal')
+      .sort((x, y) => (x.order < y.order ? -1 : 1));
+    expect(targetNormals.map((g) => g.name)).toEqual(['工作', '工作-文档', '工作-空组', '工作-工具']);
+    const main = targetNormals.find((g) => g.name === '工作')!;
+    expect(main.id).toBe(r.groupId);
+    expect(main.color).toBe('#111111');
+    expect(main.icon).toEqual({ kind: 'emoji', value: '💼' });
+    const docTarget = targetNormals.find((g) => g.name === '工作-文档')!;
+    expect(docTarget.icon).toEqual({ kind: 'lucide', value: 'FileText' });
+    expect(docTarget.color).toBe('#abcdef');
+    expect(docTarget.keepAlive).toBe(true);
+    const emptyTarget = targetNormals.find((g) => g.name === '工作-空组')!;
+    expect(emptyTarget.kind).toBe('normal');
+    expect(await h.db.entries.where('groupId').equals(emptyTarget.id).count()).toBe(0);
+    // 临时区 / 默认分组进主分组；普通分组条目仍在各自分组
+    const inMain = (await h.db.entries.where('groupId').equals(main.id).toArray()).sort((x, y) => (x.order < y.order ? -1 : 1));
+    expect(inMain.map((e) => e.url)).toEqual(['https://temp.com', 'https://default.com']);
+    const inDoc = (await h.db.entries.where('groupId').equals(docTarget.id).toArray()).sort((x, y) => (x.order < y.order ? -1 : 1));
+    expect(inDoc.map((e) => e.url)).toEqual(['https://doc1.com', 'https://doc2.com']);
+    expect(inDoc.every((e) => e.spaceId === target)).toBe(true);
+    expect(inDoc[0].tabId).not.toBe(NO_TAB);
+    expect(inDoc[1].tabId).toBe(NO_TAB);
+    expect(await h.db.groups.where('spaceId').equals(work.id).count()).toBe(0);
+    expect(await h.db.spaces.get(work.id)).toBeUndefined();
+    expect((await h.db.windows.get(1))!.spaceId).toBe(target);
+  });
+
+  it('目标可以新建 Space；groupName 覆盖分组名；主分组沿用源 Space 图标 / 颜色', async () => {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'https://a.com', { active: true });
+    const h = await installed({ chrome: fake });
+    await h.cmd(() => h.engine.boot('install'));
+    const src = (await h.db.spaces.toArray())[0];
+    await h.cmd(() =>
+      h.engine.updateSpace(src.id, { name: '项目', emoji: '🧪', icon: { kind: 'lucide', value: 'FlaskConical' }, color: '#654321' }),
+    );
+    await h.fake.userOpen(1, 'https://b.com');
+    await h.settle();
+    const r = await h.cmd(() =>
+      h.engine.convertSpaceToGroup(src.id, { target: { newSpaceName: '归档' }, groupName: '旧项目', innerGroups: 'merge' }),
+    );
+    expect(r.targetSpaceName).toBe('归档');
+    expect(r.movedEntries).toBe(2);
+    expect(r.createdGroups).toBe(1);
+    const target = (await h.db.spaces.get(r.targetSpaceId))!;
+    expect(target.name).toBe('归档');
+    expect(target.icon).toBeTruthy();
+    expect(target.color).toBeTruthy();
+    expect(await h.db.spaces.get(src.id)).toBeUndefined();
+    const main = (await h.db.groups.get(r.groupId))!;
+    expect(main.name).toBe('旧项目');
+    expect(main.icon).toEqual({ kind: 'lucide', value: 'FlaskConical' });
+    expect(main.color).toBe('#654321');
+    const entries = (await h.db.entries.where('spaceId').equals(target.id).toArray()).sort((x, y) => (x.order < y.order ? -1 : 1));
+    expect(entries.map((e) => e.url)).toEqual(['https://b.com', 'https://a.com']);
+    expect((await h.db.windows.get(1))!.spaceId).toBe(target.id);
+  });
+
+  it('目标 Space 已有同名普通分组时复用，条目追加在后面，不重复建组', async () => {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'https://a.com', { active: true });
+    const h = await installed({ chrome: fake });
+    await h.cmd(() => h.engine.boot('install'));
+    const src = (await h.db.spaces.toArray())[0];
+    await h.cmd(() => h.engine.updateSpace(src.id, { name: '工作' }));
+    const srcDoc = await h.cmd(() => h.engine.createGroup(src.id, '文档'));
+    await h.fake.userOpen(1, 'https://b.com');
+    await h.settle();
+    const b = (await h.entryByUrl('https://b.com'))!;
+    await h.cmd(() => h.engine.moveEntries([b.id], srcDoc, null));
+    await h.cmd(() =>
+      h.engine.importLinks({
+        spaces: [
+          {
+            name: '归档',
+            groups: [
+              { name: '工作', links: [{ url: 'https://old-main.com', title: '旧主' }] },
+              { name: '工作-文档', links: [{ url: 'https://old-doc.com', title: '旧文档' }] },
+            ],
+          },
+        ],
+      }),
+    );
+    const target = (await h.db.spaces.toArray()).find((s) => s.name === '归档')!;
+    const targetGroups = (await h.db.groups.where('spaceId').equals(target.id).toArray()).filter((g) => g.kind === 'normal');
+    const existMain = targetGroups.find((g) => g.name === '工作')!;
+    const existDoc = targetGroups.find((g) => g.name === '工作-文档')!;
+    const mainStyle = { icon: existMain.icon, color: existMain.color };
+    const r = await h.cmd(() => h.engine.convertSpaceToGroup(src.id, { target: { spaceId: target.id }, innerGroups: 'split' }));
+
+    expect(r.groupId).toBe(existMain.id);
+    expect(r.movedEntries).toBe(2);
+    expect(r.createdGroups).toBe(0);
+    expect(await h.db.groups.where('spaceId').equals(target.id).filter((g) => g.kind === 'normal').count()).toBe(2);
+    const ordered = async (gid: string) =>
+      (await h.db.entries.where('groupId').equals(gid).toArray()).sort((x, y) => (x.order < y.order ? -1 : 1)).map((e) => e.url);
+    expect(await ordered(existMain.id)).toEqual(['https://old-main.com', 'https://a.com']);
+    expect(await ordered(existDoc.id)).toEqual(['https://old-doc.com', 'https://b.com']);
+    // 复用的分组保持原来的名字和样式
+    const mainAfter = (await h.db.groups.get(existMain.id))!;
+    expect(mainAfter.name).toBe('工作');
+    expect(mainAfter.icon).toEqual(mainStyle.icon);
+    expect(mainAfter.color).toBe(mainStyle.color);
+    expect((await h.db.entries.get(b.id))!.groupId).toBe(existDoc.id);
+    expect((await h.db.entries.get(b.id))!.spaceId).toBe(target.id);
+    expect((await h.db.entries.get(b.id))!.tabId).not.toBe(NO_TAB);
+  });
+
+  it('merge 按当前排序设置保持源 Space 的显示顺序（sortGroups + sortEntries）', async () => {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'https://d.com', { active: true });
+    const h = await installed({ chrome: fake, settings: { groupSort: 'name', entrySort: 'name' } });
+    await h.cmd(() => h.engine.boot('install'));
+    const src = (await h.db.spaces.toArray())[0];
+    const gYi = await h.cmd(() => h.engine.createGroup(src.id, '乙'));
+    const gJia = await h.cmd(() => h.engine.createGroup(src.id, '甲'));
+    await h.fake.userOpen(1, 'https://t.com');
+    await h.settle();
+    await h.fake.userOpen(1, 'https://y.com');
+    await h.settle();
+    const y = (await h.entryByUrl('https://y.com'))!;
+    await h.cmd(() => h.engine.moveEntries([y.id], gYi, null));
+    await h.fake.userOpen(1, 'https://z.com');
+    await h.fake.userOpen(1, 'https://a.com');
+    await h.settle();
+    const z = (await h.entryByUrl('https://z.com'))!;
+    const a = (await h.entryByUrl('https://a.com'))!;
+    // 自定义顺序：z 在前、a 在后；按名称排序后应是 a 在前
+    await h.cmd(() => h.engine.moveEntries([z.id, a.id], gJia, null));
+    await h.cmd(() => h.engine.updateEntry(z.id, { title: 'B 页' }));
+    await h.cmd(() => h.engine.updateEntry(a.id, { title: 'A 页' }));
+    await h.cmd(() => h.engine.updateEntry(y.id, { title: 'Y 页' }));
+    const target = await h.cmd(() => h.engine.createSpace('归档', '📦'));
+    const r = await h.cmd(() => h.engine.convertSpaceToGroup(src.id, { target: { spaceId: target }, innerGroups: 'merge' }));
+    const inMain = (await h.db.entries.where('groupId').equals(r.groupId).toArray()).sort((x, y) => (x.order < y.order ? -1 : 1));
+    // 临时区 → 默认分组 → 普通分组按名称（甲、乙）；甲组内按标题（A 页、B 页）
+    expect(inMain.map((e) => e.url)).toEqual(['https://t.com', 'https://d.com', 'https://a.com', 'https://z.com', 'https://y.com']);
+  });
+
+  it('目标不能是源自身 / 目标不存在 / 新 Space 名称为空时拒绝，不改动数据', async () => {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'https://a.com', { active: true });
+    const h = await installed({ chrome: fake });
+    await h.cmd(() => h.engine.boot('install'));
+    const src = (await h.db.spaces.toArray())[0];
+    await expect(
+      h.cmd(() => h.engine.convertSpaceToGroup(src.id, { target: { spaceId: src.id }, innerGroups: 'merge' })),
+    ).rejects.toThrow('目标 Space 不能是源 Space 本身');
+    await expect(
+      h.cmd(() => h.engine.convertSpaceToGroup(src.id, { target: { spaceId: 'missing' }, innerGroups: 'merge' })),
+    ).rejects.toThrow('目标 Space 不存在');
+    await expect(
+      h.cmd(() => h.engine.convertSpaceToGroup(src.id, { target: { newSpaceName: '   ' }, innerGroups: 'merge' })),
+    ).rejects.toThrow('新 Space 名称不能为空');
+    await expect(
+      h.cmd(() => h.engine.convertSpaceToGroup('missing', { target: { newSpaceName: '归档' }, innerGroups: 'merge' })),
+    ).rejects.toThrow('源 Space 不存在');
+    expect(await h.db.spaces.count()).toBe(1);
+    expect((await h.entries()).map((e) => e.url)).toEqual(['https://a.com']);
+  });
+});
+
+describe('重启恢复（startupRestore）', () => {
+  async function installThree(settings: Partial<Settings> = {}) {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'https://a.com', { active: true });
+    fake.seedTab(1, 'https://b.com');
+    fake.seedTab(1, 'https://c.com');
+    const h = await installed({ chrome: fake, settings });
+    await h.cmd(() => h.engine.boot('install'));
+    const a = (await h.entryByUrl('https://a.com'))!;
+    const b = (await h.entryByUrl('https://b.com'))!;
+    const c = (await h.entryByUrl('https://c.com'))!;
+    await h.db.entries.update(a.id, { lastActiveAt: 300 });
+    await h.db.entries.update(b.id, { lastActiveAt: 900 });
+    await h.db.entries.update(c.id, { lastActiveAt: 100 });
+    return { h, a, b, c, spaceId: a.spaceId };
+  }
+
+  it('restore：立即补开 Chrome 没恢复的条目（休眠、激活最新、顺序、视图），Chrome 已恢复的不重复', async () => {
+    const { h, a, b, c, spaceId } = await installThree({ startupRestore: 'restore' });
+    const { h2, fake2 } = await restart(h, (f) => f.seedTab(9, 'https://a.com', { active: true }), {
+      startupRestore: 'restore',
+    });
+    await h2.cmd(() => h2.engine.boot('startup'));
+    const after = await h2.entries();
+    expect(after).toHaveLength(3);
+    const got = Object.fromEntries(after.map((e) => [e.url, e]));
+    // Chrome 自己恢复的 a 不重复打开
+    expect(got['https://a.com'].id).toBe(a.id);
+    expect(fake2.tabList).toHaveLength(3);
+    expect(fake2.urls(9).sort()).toEqual(['https://a.com', 'https://b.com', 'https://c.com']);
+    // 未对应的 b、c 补开在映射到的窗口 9，绑定新标签
+    expect(got['https://b.com'].id).toBe(b.id);
+    expect(got['https://c.com'].id).toBe(c.id);
+    expect(got['https://b.com'].windowId).toBe(9);
+    expect(got['https://c.com'].windowId).toBe(9);
+    expect(got['https://b.com'].tabId).not.toBe(NO_TAB);
+    expect(got['https://c.com'].tabId).not.toBe(NO_TAB);
+    expect(got['https://b.com'].restoreHint).toBeNull();
+    expect(got['https://c.com'].restoreHint).toBeNull();
+    expect(got['https://c.com'].fresh).toBe(false);
+    // 每窗口选 lastActiveAt 最新的 b 作为激活项；c 加载完成后休眠
+    const tabById = new Map(fake2.tabList.map((t) => [t.id!, t]));
+    expect(tabById.get(got['https://b.com'].tabId)!.active).toBe(true);
+    expect(tabById.get(got['https://c.com'].tabId)!.discarded).toBe(true);
+    // 保留条目顺序，真实标签顺序同步
+    expect(fake2.urls(9)).toEqual(['https://a.com', 'https://b.com', 'https://c.com']);
+    // 视图恢复为重启前窗口显示的 Space
+    expect((await h2.db.windows.get(9))!.spaceId).toBe(spaceId);
+    // 不产生首次询问 / 待恢复快照
+    expect(await h2.db.asks.count()).toBe(0);
+    expect(await pendingSnapshot(h2)).toBeNull();
+    const logs = await h2.db.logs.toArray();
+    expect(logs.some((l) => l.cat === 'restore' && l.level === 'info' && l.msg.includes('补开 2 个'))).toBe(true);
+  });
+
+  it('none：不额外恢复；旧条目的 restoreHint 保留，晚到的 Chrome 恢复标签仍能对应回原条目', async () => {
+    const { h, b } = await installThree({ startupRestore: 'none' });
+    const { h2, fake2 } = await restart(h, (f) => f.seedTab(9, 'https://a.com', { active: true }), {
+      startupRestore: 'none',
+    });
+    await h2.cmd(() => h2.engine.boot('startup'));
+    expect(fake2.tabList).toHaveLength(1);
+    const bAfter = (await h2.db.entries.get(b.id))!;
+    expect(bAfter.tabId).toBe(NO_TAB);
+    expect(bAfter.restoreHint).not.toBeNull();
+    expect(bAfter.restoreHint!.windowId).toBe(1);
+    expect(await h2.db.asks.count()).toBe(0);
+    expect(await pendingSnapshot(h2)).toBeNull();
+    // 晚到的 Chrome 恢复标签（Ctrl+Shift+T / 慢恢复）仍对应回原条目，不生成新条目
+    await h2.fake.userOpen(9, 'https://b.com');
+    await h2.settle();
+    const all = (await h2.entries()).filter((e) => e.url === 'https://b.com');
+    expect(all).toHaveLength(1);
+    expect(all[0].id).toBe(b.id);
+    expect(all[0].tabId).not.toBe(NO_TAB);
+    expect(all[0].restoreHint).toBeNull();
+    expect(fake2.tabList).toHaveLength(2);
+  });
+
+  it('未设置：生成 startupRestore 询问与待恢复快照；resolve(restore) 后恢复并列进日志', async () => {
+    const { h, a, b, c, spaceId } = await installThree();
+    const { h2, fake2 } = await restart(h, (f) => f.seedTab(9, 'https://a.com', { active: true }));
+    await h2.cmd(() => h2.engine.boot('startup'));
+    // 本次不恢复
+    expect(fake2.tabList).toHaveLength(1);
+    expect((await h2.db.entries.get(b.id))!.tabId).toBe(NO_TAB);
+    const asks = await h2.db.asks.where('type').equals('startupRestore').toArray();
+    expect(asks).toHaveLength(1);
+    const snap = (await pendingSnapshot(h2))!;
+    expect(snap.entries.map((x) => x.entryId).sort()).toEqual([b.id, c.id].sort());
+    expect(snap.entries.every((x) => x.windowId === 1)).toBe(true);
+    expect(snap.windowMap).toEqual({ '1': 9 });
+    expect(snap.windowSpaces).toEqual({ '1': spaceId });
+    // 回答「恢复」
+    const r = await h2.cmd(() => h2.engine.resolveStartupRestore('restore', 9));
+    expect(r).toEqual({ restored: 2 });
+    expect(await h2.db.asks.count()).toBe(0);
+    expect(await pendingSnapshot(h2)).toBeNull();
+    const got = Object.fromEntries((await h2.entries()).map((e) => [e.url, e]));
+    expect(got['https://a.com'].id).toBe(a.id);
+    expect(got['https://b.com'].tabId).not.toBe(NO_TAB);
+    expect(got['https://c.com'].tabId).not.toBe(NO_TAB);
+    expect(got['https://b.com'].windowId).toBe(9);
+    expect(fake2.urls(9)).toEqual(['https://a.com', 'https://b.com', 'https://c.com']);
+    const tabById = new Map(fake2.tabList.map((t) => [t.id!, t]));
+    expect(tabById.get(got['https://b.com'].tabId)!.active).toBe(true);
+    expect(tabById.get(got['https://c.com'].tabId)!.discarded).toBe(true);
+    expect((await h2.db.windows.get(9))!.spaceId).toBe(spaceId);
+    const logs = await h2.db.logs.toArray();
+    expect(logs.some((l) => l.cat === 'restore' && l.level === 'info' && l.msg.includes('恢复上次打开的标签：2 个'))).toBe(true);
+  });
+
+  it('未设置且 Chrome 已恢复全部标签：仍然询问配置；resolve(restore) 不重复打开标签', async () => {
+    const { h } = await installThree();
+    const { h2, fake2 } = await restart(h, (f) => {
+      f.seedTab(9, 'https://a.com', { active: true });
+      f.seedTab(9, 'https://b.com');
+      f.seedTab(9, 'https://c.com');
+    });
+    await h2.cmd(() => h2.engine.boot('startup'));
+    expect(fake2.tabList).toHaveLength(3);
+    // 上次还开着的条目都被 Chrome 恢复了，仍然要给用户一次配置以后行为的机会
+    expect(await h2.db.asks.where('type').equals('startupRestore').count()).toBe(1);
+    const snap = (await pendingSnapshot(h2))!;
+    expect(snap.entries).toEqual([]);
+    expect(snap.windowMap).toEqual({ '1': 9 });
+    const r = await h2.cmd(() => h2.engine.resolveStartupRestore('restore', 9));
+    expect(r).toEqual({ restored: 0 });
+    expect(await h2.db.asks.count()).toBe(0);
+    expect(await pendingSnapshot(h2)).toBeNull();
+    expect(fake2.tabList).toHaveLength(3);
+    const logs = await h2.db.logs.toArray();
+    expect(logs.some((l) => l.cat === 'restore' && l.msg.includes('已由 Chrome 恢复'))).toBe(true);
+  });
+
+  it('resolve(none)：清理询问与快照，不恢复；dismiss：清理询问与快照', async () => {
+    {
+      const { h, b } = await installThree();
+      const { h2, fake2 } = await restart(h, (f) => f.seedTab(9, 'https://a.com', { active: true }));
+      await h2.cmd(() => h2.engine.boot('startup'));
+      expect(await h2.db.asks.where('type').equals('startupRestore').count()).toBe(1);
+      const r = await h2.cmd(() => h2.engine.resolveStartupRestore('none', 9));
+      expect(r).toEqual({ restored: 0 });
+      expect(await h2.db.asks.count()).toBe(0);
+      expect(await pendingSnapshot(h2)).toBeNull();
+      expect((await h2.db.entries.get(b.id))!.tabId).toBe(NO_TAB);
+      expect(fake2.tabList).toHaveLength(1);
+      const logs = await h2.db.logs.toArray();
+      expect(logs.some((l) => l.cat === 'restore' && l.level === 'info' && l.msg.includes('不恢复'))).toBe(true);
+    }
+    {
+      const { h } = await installThree();
+      const { h2, fake2 } = await restart(h, (f) => f.seedTab(9, 'https://a.com', { active: true }));
+      await h2.cmd(() => h2.engine.boot('startup'));
+      expect(await h2.db.asks.where('type').equals('startupRestore').count()).toBe(1);
+      await h2.cmd(() => h2.engine.dismissStartupRestore());
+      expect(await h2.db.asks.count()).toBe(0);
+      expect(await pendingSnapshot(h2)).toBeNull();
+      expect(fake2.tabList).toHaveLength(1);
+    }
+  });
+
+  it('视图恢复：旧窗口显示的 Space 与恢复条目所属 Space 不同时，仍恢复为重启前的 Space（Chrome 已恢复部分 / 全部标签）', async () => {
+    const make = async () => {
+      const fake = new FakeChrome();
+      fake.seedTab(1, 'https://w1.com', { active: true });
+      fake.seedTab(1, 'https://w2.com');
+      const h = await installed({ chrome: fake, settings: { startupRestore: 'restore', spaceSwitchMode: 'keep' } });
+      await h.cmd(() => h.engine.boot('install'));
+      const work = (await h.db.spaces.toArray())[0];
+      const personal = await h.cmd(() => h.engine.createSpace('个人', '🏡'));
+      await h.cmd(() => h.engine.switchSpace(1, personal, { activate: false }));
+      expect((await h.db.windows.get(1))!.spaceId).toBe(personal);
+      return { h, work, personal };
+    };
+    // 部分标签由 Chrome 恢复：只补未对应的，视图恢复为重启前的「个人」
+    {
+      const { h, personal } = await make();
+      const w2 = (await h.entryByUrl('https://w2.com'))!;
+      await h.db.entries.update(w2.id, { lastActiveAt: 999 });
+      const { h2, fake2 } = await restart(h, (f) => f.seedTab(9, 'https://w1.com', { active: true }), {
+        startupRestore: 'restore',
+        spaceSwitchMode: 'keep',
+      });
+      await h2.cmd(() => h2.engine.boot('startup'));
+      expect(fake2.tabList).toHaveLength(2);
+      expect(fake2.urls(9)).toEqual(['https://w1.com', 'https://w2.com']);
+      expect((await h2.db.windows.get(9))!.spaceId).toBe(personal);
+      // 自动激活的恢复标签在别的 Space，但不应把窗口视图从重启前的 Space 切走
+      expect(fake2.tabList.find((t) => t.active)!.url).toBe('https://w2.com');
+    }
+    // Chrome 已恢复全部标签：仍把窗口视图恢复为重启前的 Space
+    {
+      const { h, personal } = await make();
+      const { h2, fake2 } = await restart(
+        h,
+        (f) => {
+          f.seedTab(9, 'https://w1.com', { active: true });
+          f.seedTab(9, 'https://w2.com');
+        },
+        { startupRestore: 'restore', spaceSwitchMode: 'keep' },
+      );
+      await h2.cmd(() => h2.engine.boot('startup'));
+      expect(fake2.tabList).toHaveLength(2);
+      expect((await h2.db.windows.get(9))!.spaceId).toBe(personal);
+    }
+  });
+
+  it('旧窗口映射不到时进当前/第一个普通窗口，并按旧窗口恢复视图', async () => {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'https://w1.com', { active: true });
+    fake.seedTab(1, 'https://w2.com');
+    const h = await installed({ chrome: fake, settings: { startupRestore: 'restore', spaceSwitchMode: 'keep' } });
+    await h.cmd(() => h.engine.boot('install'));
+    const personal = await h.cmd(() => h.engine.createSpace('个人', '🏡'));
+    await h.cmd(() => h.engine.switchSpace(1, personal, { activate: false }));
+    const w2 = (await h.entryByUrl('https://w2.com'))!;
+    await h.db.entries.update(w2.id, { lastActiveAt: 1_000_500 });
+    // 重启后只有一个新窗口（窗口 9），里面是 Chrome 打开的全新标签（对应不上旧窗口）
+    const { h2, fake2 } = await restart(h, (f) => f.seedTab(9, 'https://brand-new.com', { active: true }), {
+      startupRestore: 'restore',
+      spaceSwitchMode: 'keep',
+    });
+    await h2.cmd(() => h2.engine.boot('startup'));
+    const got = Object.fromEntries((await h2.entries()).map((e) => [e.url, e]));
+    expect(got['https://w1.com'].windowId).toBe(9);
+    expect(got['https://w2.com'].windowId).toBe(9);
+    expect(got['https://brand-new.com'].spaceId).toBe(personal);
+    expect((await h2.db.windows.get(9))!.spaceId).toBe(personal);
+    expect(fake2.tabList.find((t) => t.active)!.url).toBe('https://w2.com');
+    expect(fake2.urls(9)).toEqual(['https://w1.com', 'https://w2.com', 'https://brand-new.com']);
+  });
+
+  it('resolve(restore) 优先使用仍存在的旧窗口映射，而不是传入的 windowId', async () => {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'https://a.com', { active: true });
+    fake.seedTab(1, 'https://b.com');
+    fake.seedTab(2, 'https://c.com', { active: true });
+    const h = await installed({ chrome: fake });
+    await h.cmd(() => h.engine.boot('install'));
+    const b = (await h.entryByUrl('https://b.com'))!;
+    // 窗口 9 对应旧窗口 1，窗口 10 对应旧窗口 2；旧窗口 1 的 b 未对应
+    const { h2, fake2 } = await restart(h, (f) => {
+      f.seedTab(9, 'https://a.com', { active: true });
+      f.seedTab(10, 'https://c.com', { active: true });
+    });
+    await h2.cmd(() => h2.engine.boot('startup'));
+    expect((await pendingSnapshot(h2))!.windowMap).toEqual({ '1': 9, '2': 10 });
+    const r = await h2.cmd(() => h2.engine.resolveStartupRestore('restore', 10));
+    expect(r).toEqual({ restored: 1 });
+    expect((await h2.db.entries.get(b.id))!.windowId).toBe(9);
+    expect(fake2.urls(9)).toContain('https://b.com');
+    expect(fake2.urls(10)).not.toContain('https://b.com');
+  });
+
+  it('resolve(restore) 的映射窗口已关闭时落到传入的 windowId', async () => {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'https://a.com', { active: true });
+    fake.seedTab(1, 'https://b.com');
+    fake.seedTab(2, 'https://c.com', { active: true });
+    const h = await installed({ chrome: fake });
+    await h.cmd(() => h.engine.boot('install'));
+    const b = (await h.entryByUrl('https://b.com'))!;
+    const { h2, fake2 } = await restart(h, (f) => {
+      f.seedTab(9, 'https://a.com', { active: true });
+      f.seedTab(10, 'https://c.com', { active: true });
+    });
+    await h2.cmd(() => h2.engine.boot('startup'));
+    fake2.closeWindow(9);
+    await h2.settle();
+    expect((await pendingSnapshot(h2))!.windowMap).toEqual({ '1': 9, '2': 10 });
+    const r = await h2.cmd(() => h2.engine.resolveStartupRestore('restore', 10));
+    expect(r).toEqual({ restored: 1 });
+    expect((await h2.db.entries.get(b.id))!.windowId).toBe(10);
+    expect(fake2.urls(10)).toContain('https://b.com');
+    expect(fake2.urls(10)).toContain('https://c.com');
+  });
+
+  it('resolve(restore) 跳过已经通过晚到标签对应上的条目', async () => {
+    const { h, b, c } = await installThree();
+    const { h2, fake2 } = await restart(h, (f) => f.seedTab(9, 'https://a.com', { active: true }));
+    await h2.cmd(() => h2.engine.boot('startup'));
+    // 用户此时用 Ctrl+Shift+T / Chrome 晚恢复打开了 b
+    await h2.fake.userOpen(9, 'https://b.com');
+    await h2.settle();
+    expect((await h2.db.entries.get(b.id))!.tabId).not.toBe(NO_TAB);
+    const r = await h2.cmd(() => h2.engine.resolveStartupRestore('restore', 9));
+    expect(r).toEqual({ restored: 1 });
+    const bs = (await h2.entries()).filter((e) => e.url === 'https://b.com');
+    expect(bs).toHaveLength(1);
+    expect(bs[0].tabId).not.toBe(NO_TAB);
+    expect((await h2.db.entries.get(c.id))!.tabId).not.toBe(NO_TAB);
+    expect(fake2.tabList).toHaveLength(3); // a + 晚到的 b + 恢复的 c，没有重复打开
+    expect(await h2.db.asks.count()).toBe(0);
+    expect(await pendingSnapshot(h2)).toBeNull();
+  });
+
+  it('resolve(restore, { activate: false })：固定标签页模式下恢复的标签全部非激活，界面标签保持激活', async () => {
+    const { h } = await installThree();
+    const { h2, fake2 } = await restart(h, (f) => {
+      f.seedTab(9, 'chrome-extension://tabspace/sidepanel.html?mode=tab', { pinned: true, active: true });
+      f.seedTab(9, 'https://a.com');
+    });
+    await h2.cmd(() => h2.engine.boot('startup'));
+    // 界面标签是激活的；a 对应回原条目；b、c 待回答
+    const ui = fake2.tabList.find((t) => (t.url ?? '').startsWith('chrome-extension://'))!;
+    expect(fake2.tabList.find((t) => t.active)!.id).toBe(ui.id);
+    expect(await h2.db.asks.where('type').equals('startupRestore').count()).toBe(1);
+    const r = await h2.cmd(() => h2.engine.resolveStartupRestore('restore', 9, { activate: false }));
+    expect(r).toEqual({ restored: 2 });
+    // 界面标签仍保持激活，恢复的标签没有激活
+    expect(fake2.tabList.find((t) => t.active)!.id).toBe(ui.id);
+    const got = Object.fromEntries((await h2.entries()).map((e) => [e.url, e]));
+    const bTab = fake2.tabList.find((t) => t.id === got['https://b.com'].tabId)!;
+    const cTab = fake2.tabList.find((t) => t.id === got['https://c.com'].tabId)!;
+    expect(got['https://b.com'].tabId).not.toBe(NO_TAB);
+    expect(got['https://c.com'].tabId).not.toBe(NO_TAB);
+    expect(bTab.active).toBe(false);
+    expect(cTab.active).toBe(false);
+    // 全部按非激活处理：加载完成后休眠
+    expect(bTab.discarded).toBe(true);
+    expect(cTab.discarded).toBe(true);
+    // 视图仍恢复到重启前窗口的 Space
+    expect((await h2.db.windows.get(9))!.spaceId).toBe(got['https://a.com'].spaceId);
+  });
+
+  it('扩展重载被识别为 wake 时不动待恢复快照 / 询问，也不重新恢复', async () => {
+    const { h, b } = await installThree();
+    const { h2, fake2 } = await restart(h, (f) => f.seedTab(9, 'https://a.com', { active: true }));
+    await h2.cmd(() => h2.engine.boot('startup'));
+    expect(await h2.db.asks.where('type').equals('startupRestore').count()).toBe(1);
+    // 同一批标签仍在：boot('startup') 会被识别成 wake（扩展重新加载）
+    await h2.cmd(() => h2.engine.boot('startup'));
+    expect(await h2.db.asks.where('type').equals('startupRestore').count()).toBe(1);
+    expect(await pendingSnapshot(h2)).not.toBeNull();
+    expect((await h2.db.entries.get(b.id))!.tabId).toBe(NO_TAB);
+    expect(fake2.tabList).toHaveLength(1);
+  });
+
+  it('新的启动会清掉旧的 startupRestore 询问 / 快照并重新计算', async () => {
+    const { h, a, b, c } = await installThree();
+    const { h2 } = await restart(h, (f) => f.seedTab(9, 'https://a.com', { active: true }));
+    await h2.cmd(() => h2.engine.boot('startup'));
+    const first = (await pendingSnapshot(h2))!;
+    expect(first.entries.map((x) => x.entryId).sort()).toEqual([b.id, c.id].sort());
+    // 还没回答就再次重启：b、c 仍没被 Chrome 恢复；上次绑定着的 a 这次没对应上
+    const fake3 = new FakeChrome();
+    fake3.nextTabId = 200;
+    fake3.seedTab(20, 'https://x.com', { active: true });
+    const h3 = await makeHarness({ chrome: fake3, dbName: h.db.name });
+    await h3.cmd(() => h3.engine.boot('startup'));
+    const asks = await h3.db.asks.where('type').equals('startupRestore').toArray();
+    expect(asks).toHaveLength(1);
+    const snap = (await pendingSnapshot(h3))!;
+    // 旧快照里的 b、c 已清掉；这次只有上次绑定着的 a 待恢复
+    expect(snap.entries.map((x) => x.entryId)).toEqual([a.id]);
+    expect(snap.entries[0].windowId).toBe(9);
+    expect((await h3.db.entries.get(b.id))!.tabId).toBe(NO_TAB);
+    expect((await h3.db.entries.get(c.id))!.tabId).toBe(NO_TAB);
+    expect((await h3.db.entries.toArray()).some((e) => e.url === 'https://x.com')).toBe(true);
+  });
+});
+
+describe('分组并入分组', () => {
+  async function setup(settings: Partial<Settings> = {}) {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'https://d.com', { active: true });
+    const h = await installed({ chrome: fake, settings });
+    await h.cmd(() => h.engine.boot('install'));
+    const work = (await h.db.spaces.toArray())[0];
+    const target = await h.cmd(() => h.engine.createGroup(work.id, '目标组'));
+    const source = await h.cmd(() => h.engine.createGroup(work.id, '源组'));
+    const d = (await h.entryByUrl('https://d.com'))!;
+    return { h, work, target, source, d };
+  }
+
+  it('同 Space：源分组条目追加到目标分组之后，order / 绑定 / 字段保留，源分组删除，清对应询问，写日志', async () => {
+    const { h, work, target, source } = await setup();
+    await h.fake.userOpen(1, 'https://t0.com');
+    await h.fake.userOpen(1, 'https://s1.com');
+    await h.fake.userOpen(1, 'https://s2.com');
+    await h.fake.userOpen(1, 'https://s3.com');
+    await h.settle();
+    const t0 = (await h.entryByUrl('https://t0.com'))!;
+    const s1 = (await h.entryByUrl('https://s1.com'))!;
+    const s2 = (await h.entryByUrl('https://s2.com'))!;
+    const s3 = (await h.entryByUrl('https://s3.com'))!;
+    await h.cmd(() => h.engine.moveEntries([t0.id], target, null));
+    await h.cmd(() => h.engine.moveEntries([s1.id, s2.id, s3.id], source, null));
+    await h.cmd(() => h.engine.closeEntries([s2.id]));
+    // 源条目留一个陈旧的「链接新开」询问；目标条目的询问不应被误删
+    await h.db.asks.add({ id: 'ask-s1', type: 'linkOpenTarget', entryId: s1.id, createdAt: 1 });
+    await h.db.asks.add({ id: 'ask-t0', type: 'linkOpenTarget', entryId: t0.id, createdAt: 1 });
+    await h.db.entries.update(s1.id, { keepAlive: true, discardMinutes: 7 });
+    const before = new Map((await h.entries()).map((e) => [e.id, e]));
+    const targetBefore = (await h.db.entries.get(t0.id))!;
+
+    await h.cmd(() => h.engine.mergeGroup(source, target));
+
+    expect(await h.db.groups.get(source)).toBeUndefined();
+    expect(await h.db.groups.get(target)).toBeTruthy();
+    const inTarget = (await h.db.entries.where('groupId').equals(target).toArray()).sort((x, y) => (x.order < y.order ? -1 : 1));
+    expect(inTarget.map((e) => e.url)).toEqual(['https://t0.com', 'https://s1.com', 'https://s2.com', 'https://s3.com']);
+    for (const e of [s1, s2, s3]) {
+      const a = (await h.db.entries.get(e.id))!;
+      expect(a.groupId).toBe(target);
+      expect(a.spaceId).toBe(work.id);
+      expect(a.tabId).toBe(before.get(e.id)!.tabId);
+      expect(a.windowId).toBe(before.get(e.id)!.windowId);
+      expect(a.order > targetBefore.order).toBe(true);
+    }
+    // 其他字段保留
+    const s1After = (await h.db.entries.get(s1.id))!;
+    expect(s1After.keepAlive).toBe(true);
+    expect(s1After.discardMinutes).toBe(7);
+    expect(s1After.tabId).not.toBe(NO_TAB);
+    expect((await h.db.entries.get(s2.id))!.tabId).toBe(NO_TAB);
+    // 只清掉被并入条目的询问
+    expect((await h.db.asks.toArray()).map((a) => a.id)).toEqual(['ask-t0']);
+    // 窗口视图不变
+    expect((await h.db.windows.get(1))!.spaceId).toBe(work.id);
+    // 真实标签顺序：d → t0 → s1 → s3
+    expect(h.fake.urls(1)).toEqual(['https://d.com', 'https://t0.com', 'https://s1.com', 'https://s3.com']);
+    const logs = await h.db.logs.toArray();
+    expect(logs.some((l) => l.cat === 'space' && l.level === 'info' && l.msg === '分组「源组」并入分组「目标组」（3 个条目）')).toBe(true);
+  });
+
+  it('跨 Space 并入目标默认分组：spaceId 跟着改、追加在目标条目之后、真实标签顺序重排、窗口视图不动', async () => {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'https://d.com', { active: true });
+    const h = await installed({ chrome: fake });
+    await h.cmd(() => h.engine.boot('install'));
+    const work = (await h.db.spaces.toArray())[0];
+    const archive = await h.cmd(() => h.engine.createSpace('归档', '📦'));
+    const archiveDef = await h.groupOf(archive, 'default');
+    // 归档默认分组里先放一个条目 a0
+    await h.cmd(() => h.engine.switchSpace(1, archive, { activate: false }));
+    await h.fake.userOpen(1, 'https://a0.com');
+    await h.settle();
+    const a0 = (await h.entryByUrl('https://a0.com'))!;
+    await h.cmd(() => h.engine.moveEntries([a0.id], archiveDef.id, null));
+    await h.cmd(() => h.engine.switchSpace(1, work.id, { activate: false }));
+    // work 里的源分组
+    const source = await h.cmd(() => h.engine.createGroup(work.id, '源组'));
+    await h.fake.userOpen(1, 'https://s1.com');
+    await h.fake.userOpen(1, 'https://s2.com');
+    await h.settle();
+    const s1 = (await h.entryByUrl('https://s1.com'))!;
+    const s2 = (await h.entryByUrl('https://s2.com'))!;
+    await h.cmd(() => h.engine.moveEntries([s1.id, s2.id], source, null));
+    // 合并前真实标签顺序：work 的 d、s1、s2，然后是归档的 a0
+    expect(h.fake.urls(1)).toEqual(['https://d.com', 'https://s1.com', 'https://s2.com', 'https://a0.com']);
+
+    await h.cmd(() => h.engine.mergeGroup(source, archiveDef.id));
+
+    for (const e of [s1, s2]) {
+      const a = (await h.db.entries.get(e.id))!;
+      expect(a.groupId).toBe(archiveDef.id);
+      expect(a.spaceId).toBe(archive);
+      expect(a.tabId).toBe(e.tabId);
+      expect(a.windowId).toBe(1);
+      expect(a.order > a0.order).toBe(true);
+    }
+    const inDef = (await h.db.entries.where('groupId').equals(archiveDef.id).toArray()).sort((x, y) => (x.order < y.order ? -1 : 1));
+    expect(inDef.map((e) => e.url)).toEqual(['https://a0.com', 'https://s1.com', 'https://s2.com']);
+    expect(await h.db.groups.get(source)).toBeUndefined();
+    // 窗口仍显示 work，不跟着切到归档
+    expect((await h.db.windows.get(1))!.spaceId).toBe(work.id);
+    // 真实标签顺序重排：work 的 d 在前，归档的 a0 → s1 → s2 在后
+    expect(h.fake.urls(1)).toEqual(['https://d.com', 'https://a0.com', 'https://s1.com', 'https://s2.com']);
+  });
+
+  it('并入目标临时区：跨 Space 条目成为临时区条目，源分组删除', async () => {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'https://d.com', { active: true });
+    const h = await installed({ chrome: fake });
+    await h.cmd(() => h.engine.boot('install'));
+    const work = (await h.db.spaces.toArray())[0];
+    const archive = await h.cmd(() => h.engine.createSpace('归档', '📦'));
+    const archiveTemp = await h.groupOf(archive, 'temp');
+    await h.cmd(() => h.engine.switchSpace(1, archive, { activate: false }));
+    await h.fake.userOpen(1, 'https://t0.com');
+    await h.settle();
+    const t0 = (await h.entryByUrl('https://t0.com'))!;
+    await h.cmd(() => h.engine.switchSpace(1, work.id, { activate: false }));
+    const source = await h.cmd(() => h.engine.createGroup(work.id, '源组'));
+    await h.fake.userOpen(1, 'https://s1.com');
+    await h.fake.userOpen(1, 'https://s2.com');
+    await h.settle();
+    const s1 = (await h.entryByUrl('https://s1.com'))!;
+    const s2 = (await h.entryByUrl('https://s2.com'))!;
+    await h.cmd(() => h.engine.moveEntries([s1.id, s2.id], source, null));
+    expect(h.fake.urls(1)).toEqual(['https://d.com', 'https://s1.com', 'https://s2.com', 'https://t0.com']);
+
+    await h.cmd(() => h.engine.mergeGroup(source, archiveTemp.id));
+
+    expect(await h.db.groups.get(source)).toBeUndefined();
+    expect((await h.db.groups.get(archiveTemp.id))!.kind).toBe('temp');
+    const inTemp = (await h.db.entries.where('groupId').equals(archiveTemp.id).toArray()).sort((x, y) => (x.order < y.order ? -1 : 1));
+    expect(inTemp.map((e) => e.url)).toEqual(['https://t0.com', 'https://s1.com', 'https://s2.com']);
+    for (const e of [s1, s2]) {
+      const a = (await h.db.entries.get(e.id))!;
+      expect(a.spaceId).toBe(archive);
+      expect(a.groupId).toBe(archiveTemp.id);
+      expect(a.tabId).toBe(e.tabId);
+      expect(a.order > t0.order).toBe(true);
+    }
+    // 视图不跟着切到归档
+    expect((await h.db.windows.get(1))!.spaceId).toBe(work.id);
+    expect(h.fake.urls(1)).toEqual(['https://d.com', 'https://t0.com', 'https://s1.com', 'https://s2.com']);
+  });
+
+  it('临时区 / 默认分组作源、同组、源或目标不存在都是 no-op', async () => {
+    const { h, work, target, source, d } = await setup();
+    await h.fake.userOpen(1, 'https://t.com');
+    await h.settle();
+    const t = (await h.entryByUrl('https://t.com'))!;
+    const temp = await h.groupOf(work.id, 'temp');
+    const def = await h.groupOf(work.id, 'default');
+    const logsBefore = (await h.db.logs.toArray()).filter((l) => l.msg.includes('并入分组')).length;
+
+    await h.cmd(() => h.engine.mergeGroup(temp.id, target));
+    await h.cmd(() => h.engine.mergeGroup(def.id, target));
+    await h.cmd(() => h.engine.mergeGroup(source, source));
+    await h.cmd(() => h.engine.mergeGroup('missing-group', target));
+    await h.cmd(() => h.engine.mergeGroup(source, 'missing-group'));
+
+    expect(await h.db.groups.get(temp.id)).toBeTruthy();
+    expect(await h.db.groups.get(def.id)).toBeTruthy();
+    expect(await h.db.groups.get(source)).toBeTruthy();
+    expect((await h.db.entries.get(d.id))!.groupId).toBe(def.id);
+    expect((await h.db.entries.get(t.id))!.groupId).toBe(temp.id);
+    expect((await h.db.entries.get(d.id))!.spaceId).toBe(work.id);
+    expect((await h.db.windows.get(1))!.spaceId).toBe(work.id);
+    expect((await h.db.logs.toArray()).filter((l) => l.msg.includes('并入分组')).length).toBe(logsBefore);
+  });
+
+  it('源分组内按当前 entrySort 的显示顺序追加（name 排序）', async () => {
+    const { h, target, source } = await setup({ entrySort: 'name' });
+    await h.fake.userOpen(1, 'https://t0.com');
+    await h.fake.userOpen(1, 'https://z.com');
+    await h.fake.userOpen(1, 'https://a.com');
+    await h.settle();
+    const t0 = (await h.entryByUrl('https://t0.com'))!;
+    const z = (await h.entryByUrl('https://z.com'))!;
+    const a = (await h.entryByUrl('https://a.com'))!;
+    await h.cmd(() => h.engine.moveEntries([t0.id], target, null));
+    await h.cmd(() => h.engine.moveEntries([z.id, a.id], source, null));
+    await h.cmd(() => h.engine.updateEntry(z.id, { title: 'B 页' }));
+    await h.cmd(() => h.engine.updateEntry(a.id, { title: 'A 页' }));
+
+    await h.cmd(() => h.engine.mergeGroup(source, target));
+
+    const inTarget = (await h.db.entries.where('groupId').equals(target).toArray()).sort((x, y) => (x.order < y.order ? -1 : 1));
+    // 目标原有条目在前，源条目按标题名称顺序（A 页、B 页）追加
+    expect(inTarget.map((e) => e.url)).toEqual(['https://t0.com', 'https://a.com', 'https://z.com']);
+  });
+});
+
+describe('Space 转为分组（二轮扩展）', () => {
+  async function baseSetup(settings: Partial<Settings> = {}) {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'https://d.com', { active: true });
+    const h = await installed({ chrome: fake, settings });
+    await h.cmd(() => h.engine.boot('install'));
+    const src = (await h.db.spaces.toArray())[0];
+    return { h, src };
+  }
+
+  it('merge：主分组可自定义 groupName / groupIcon / groupColor', async () => {
+    const { h, src } = await baseSetup();
+    await h.cmd(() =>
+      h.engine.updateSpace(src.id, { name: '工作', emoji: '💼', icon: { kind: 'lucide', value: 'Briefcase' }, color: '#123456' }),
+    );
+    await h.fake.userOpen(1, 'https://b.com');
+    await h.settle();
+    const target = await h.cmd(() => h.engine.createSpace('归档', '📦'));
+    const r = await h.cmd(() =>
+      h.engine.convertSpaceToGroup(src.id, {
+        target: { spaceId: target },
+        groupName: ' 自定义组 ',
+        groupIcon: { kind: 'lucide', value: 'Star' },
+        groupColor: '#ff0000',
+        innerGroups: 'merge',
+      }),
+    );
+    const main = (await h.db.groups.get(r.groupId))!;
+    expect(main.name).toBe('自定义组');
+    expect(main.icon).toEqual({ kind: 'lucide', value: 'Star' });
+    expect(main.color).toBe('#ff0000');
+    expect(r.targetSpaceName).toBe('归档');
+    const entries = (await h.db.entries.where('groupId').equals(r.groupId).toArray()).sort((x, y) => (x.order < y.order ? -1 : 1));
+    expect(entries.map((e) => e.url)).toEqual(['https://b.com', 'https://d.com']);
+    expect((await h.db.windows.get(1))!.spaceId).toBe(target);
+  });
+
+  it('merge：groupIcon=null 明确不要图标；groupColor / groupName 为空时沿用源 Space', async () => {
+    const { h, src } = await baseSetup();
+    await h.cmd(() =>
+      h.engine.updateSpace(src.id, { name: '工作', emoji: '💼', icon: { kind: 'lucide', value: 'Briefcase' }, color: '#123456' }),
+    );
+    const target = await h.cmd(() => h.engine.createSpace('归档', '📦'));
+    const r = await h.cmd(() =>
+      h.engine.convertSpaceToGroup(src.id, {
+        target: { spaceId: target },
+        groupName: '   ',
+        groupIcon: null,
+        groupColor: '   ',
+        innerGroups: 'merge',
+      }),
+    );
+    const main = (await h.db.groups.get(r.groupId))!;
+    expect(main.name).toBe('工作');
+    expect(main.icon).toBeNull();
+    expect(main.color).toBe('#123456');
+  });
+
+  it('split：每个源普通分组可自定义名字 / 图标 / 颜色 / 目标 Space；未配置的跟主目标', async () => {
+    const { h, src } = await baseSetup();
+    await h.cmd(() =>
+      h.engine.updateSpace(src.id, { name: '工作', emoji: '💼', icon: { kind: 'lucide', value: 'Briefcase' }, color: '#123456' }),
+    );
+    const gDoc = await h.cmd(() => h.engine.createGroup(src.id, '文档'));
+    const gTool = await h.cmd(() => h.engine.createGroup(src.id, '工具'));
+    const gEmpty = await h.cmd(() => h.engine.createGroup(src.id, '空组'));
+    const gOther = await h.cmd(() => h.engine.createGroup(src.id, '其他'));
+    await h.cmd(() => h.engine.updateGroup(gEmpty, { icon: { kind: 'lucide', value: 'Inbox' }, color: '#aaaaaa' }));
+    await h.cmd(() => h.engine.updateGroup(gOther, { icon: { kind: 'lucide', value: 'MoreHorizontal' }, color: '#bbbbbb' }));
+    await h.fake.userOpen(1, 'https://doc1.com');
+    await h.fake.userOpen(1, 'https://doc2.com');
+    await h.fake.userOpen(1, 'https://tool.com');
+    await h.fake.userOpen(1, 'https://other.com');
+    await h.settle();
+    const doc1 = (await h.entryByUrl('https://doc1.com'))!;
+    const doc2 = (await h.entryByUrl('https://doc2.com'))!;
+    const tool = (await h.entryByUrl('https://tool.com'))!;
+    const other = (await h.entryByUrl('https://other.com'))!;
+    await h.cmd(() => h.engine.moveEntries([doc1.id, doc2.id], gDoc, null));
+    await h.cmd(() => h.engine.moveEntries([tool.id], gTool, null));
+    await h.cmd(() => h.engine.moveEntries([other.id], gOther, null));
+    await h.cmd(() => h.engine.closeEntries([doc2.id]));
+    await h.fake.userOpen(1, 'https://temp.com');
+    await h.settle();
+    const mainTarget = await h.cmd(() => h.engine.createSpace('归档', '📦'));
+    const docTargetSpace = await h.cmd(() => h.engine.createSpace('资料', '📚'));
+
+    const r = await h.cmd(() =>
+      h.engine.convertSpaceToGroup(src.id, {
+        target: { spaceId: mainTarget },
+        groupName: '工作主',
+        groupIcon: { kind: 'lucide', value: 'Folder' },
+        groupColor: '#010101',
+        innerGroups: 'split',
+        split: [
+          {
+            sourceGroupId: gDoc,
+            target: { spaceId: docTargetSpace },
+            name: '文档资料',
+            icon: { kind: 'lucide', value: 'BookOpen' },
+            color: '#111111',
+          },
+          { sourceGroupId: gTool, name: '常用工具', icon: null, color: '#222222' },
+          { sourceGroupId: gEmpty, target: { spaceId: docTargetSpace }, name: '空组资料' },
+        ],
+      }),
+    );
+    expect(r.targetSpaceId).toBe(mainTarget);
+    expect(r.targetSpaceName).toBe('归档');
+    expect(r.movedEntries).toBe(6); // t + d + doc1 + doc2 + tool + other
+    expect(r.createdGroups).toBe(5); // 工作主 + 文档资料 + 常用工具 + 空组资料 + 工作-其他
+    const mainGroup = (await h.db.groups.get(r.groupId))!;
+    expect(mainGroup.spaceId).toBe(mainTarget);
+    expect(mainGroup.name).toBe('工作主');
+    expect(mainGroup.icon).toEqual({ kind: 'lucide', value: 'Folder' });
+    expect(mainGroup.color).toBe('#010101');
+
+    const mainNormals = (await h.db.groups.where('spaceId').equals(mainTarget).toArray())
+      .filter((g) => g.kind === 'normal')
+      .sort((x, y) => (x.order < y.order ? -1 : 1));
+    expect(mainNormals.map((g) => g.name)).toEqual(['工作主', '常用工具', '工作-其他']);
+    const gToolTarget = mainNormals.find((g) => g.name === '常用工具')!;
+    expect(gToolTarget.icon).toBeNull();
+    expect(gToolTarget.color).toBe('#222222');
+    const gOtherTarget = mainNormals.find((g) => g.name === '工作-其他')!;
+    expect(gOtherTarget.icon).toEqual({ kind: 'lucide', value: 'MoreHorizontal' });
+    expect(gOtherTarget.color).toBe('#bbbbbb');
+
+    const docNormals = (await h.db.groups.where('spaceId').equals(docTargetSpace).toArray())
+      .filter((g) => g.kind === 'normal')
+      .sort((x, y) => (x.order < y.order ? -1 : 1));
+    expect(docNormals.map((g) => g.name)).toEqual(['文档资料', '空组资料']);
+    const gDocTarget = docNormals.find((g) => g.name === '文档资料')!;
+    expect(gDocTarget.icon).toEqual({ kind: 'lucide', value: 'BookOpen' });
+    expect(gDocTarget.color).toBe('#111111');
+    const gEmptyTarget = docNormals.find((g) => g.name === '空组资料')!;
+    expect(gEmptyTarget.icon).toEqual({ kind: 'lucide', value: 'Inbox' });
+    expect(gEmptyTarget.color).toBe('#aaaaaa');
+    expect(await h.db.entries.where('groupId').equals(gEmptyTarget.id).count()).toBe(0);
+
+    const ordered = async (gid: string) =>
+      (await h.db.entries.where('groupId').equals(gid).toArray()).sort((x, y) => (x.order < y.order ? -1 : 1)).map((e) => e.url);
+    expect(await ordered(mainGroup.id)).toEqual(['https://temp.com', 'https://d.com']);
+    expect(await ordered(gToolTarget.id)).toEqual(['https://tool.com']);
+    expect(await ordered(gOtherTarget.id)).toEqual(['https://other.com']);
+    expect(await ordered(gDocTarget.id)).toEqual(['https://doc1.com', 'https://doc2.com']);
+    const doc1After = (await h.db.entries.get(doc1.id))!;
+    expect(doc1After.spaceId).toBe(docTargetSpace);
+    expect(doc1After.groupId).toBe(gDocTarget.id);
+    expect(doc1After.tabId).not.toBe(NO_TAB);
+    expect((await h.db.entries.get(doc2.id))!.tabId).toBe(NO_TAB);
+    expect((await h.db.entries.get(tool.id))!.spaceId).toBe(mainTarget);
+
+    expect(await h.db.spaces.get(src.id)).toBeUndefined();
+    expect(await h.db.groups.where('spaceId').equals(src.id).count()).toBe(0);
+    // 视图只切到主目标，不会切到拆分目标
+    expect((await h.db.windows.get(1))!.spaceId).toBe(mainTarget);
+    expect((await h.db.meta.get('lastSpaceId'))!.value).toBe(mainTarget);
+    // 受影响窗口同步真实标签顺序：主目标在前（临时区 → 默认 → 主分组 → 常用工具 → 工作-其他），资料在后
+    expect(h.fake.urls(1)).toEqual(['https://temp.com', 'https://d.com', 'https://tool.com', 'https://other.com', 'https://doc1.com']);
+  });
+
+  it('split：同名复用按各自目标 Space 独立判断，复用分组不覆盖原样式，条目各自追加在后面', async () => {
+    const { h, src } = await baseSetup();
+    await h.cmd(() => h.engine.updateSpace(src.id, { name: '工作' }));
+    const gDoc = await h.cmd(() => h.engine.createGroup(src.id, '文档'));
+    const gTool = await h.cmd(() => h.engine.createGroup(src.id, '工具'));
+    await h.fake.userOpen(1, 'https://doc.com');
+    await h.fake.userOpen(1, 'https://tool.com');
+    await h.settle();
+    const doc = (await h.entryByUrl('https://doc.com'))!;
+    const tool = (await h.entryByUrl('https://tool.com'))!;
+    await h.cmd(() => h.engine.moveEntries([doc.id], gDoc, null));
+    await h.cmd(() => h.engine.moveEntries([tool.id], gTool, null));
+
+    // 目标的三个已有同名分组：主目标的「工作」「常用工具」，资料 Space 的「文档资料」
+    await h.cmd(() =>
+      h.engine.importLinks({
+        spaces: [
+          {
+            name: '归档',
+            groups: [
+              { name: '工作', links: [{ url: 'https://old-main.com', title: '旧主' }] },
+              { name: '常用工具', links: [{ url: 'https://old-tool.com', title: '旧工具' }] },
+            ],
+          },
+          { name: '资料', groups: [{ name: '文档资料', links: [{ url: 'https://old-doc.com', title: '旧文档' }] }] },
+        ],
+      }),
+    );
+    const archive = (await h.db.spaces.toArray()).find((s) => s.name === '归档')!;
+    const extra = (await h.db.spaces.toArray()).find((s) => s.name === '资料')!;
+    const archiveGroups = (await h.db.groups.where('spaceId').equals(archive.id).toArray()).filter((g) => g.kind === 'normal');
+    const existMain = archiveGroups.find((g) => g.name === '工作')!;
+    const existTool = archiveGroups.find((g) => g.name === '常用工具')!;
+    const existDoc = (await h.db.groups.where('spaceId').equals(extra.id).toArray()).find((g) => g.name === '文档资料')!;
+    const oldStyle = { icon: { kind: 'lucide' as const, value: 'Archive' }, color: '#abcabc' };
+    await h.cmd(() => h.engine.updateGroup(existMain.id, { ...oldStyle, keepAlive: true }));
+    await h.cmd(() => h.engine.updateGroup(existTool.id, { icon: { kind: 'lucide', value: 'Wrench' }, color: '#defdef' }));
+    await h.cmd(() => h.engine.updateGroup(existDoc.id, { icon: { kind: 'lucide', value: 'BookOpen' }, color: '#123123' }));
+
+    const r = await h.cmd(() =>
+      h.engine.convertSpaceToGroup(src.id, {
+        target: { spaceId: archive.id },
+        groupName: '工作',
+        groupIcon: { kind: 'lucide', value: 'Star' },
+        groupColor: '#999999',
+        innerGroups: 'split',
+        split: [
+          {
+            sourceGroupId: gDoc,
+            target: { spaceId: extra.id },
+            name: '文档资料',
+            icon: { kind: 'lucide', value: 'Star' },
+            color: '#333333',
+          },
+          { sourceGroupId: gTool, name: '常用工具', icon: { kind: 'lucide', value: 'Star' }, color: '#444444' },
+        ],
+      }),
+    );
+    expect(r.targetSpaceId).toBe(archive.id);
+    expect(r.groupId).toBe(existMain.id);
+    expect(r.movedEntries).toBe(3); // d + doc + tool
+    expect(r.createdGroups).toBe(0);
+    // 各目标 Space 的普通分组数量不变（都是复用）
+    expect(
+      (await h.db.groups.where('spaceId').equals(archive.id).toArray()).filter((g) => g.kind === 'normal').length,
+    ).toBe(2);
+    expect((await h.db.groups.where('spaceId').equals(extra.id).toArray()).filter((g) => g.kind === 'normal').length).toBe(1);
+    // 复用分组保留原样式
+    const mainAfter = (await h.db.groups.get(existMain.id))!;
+    expect(mainAfter.name).toBe('工作');
+    expect(mainAfter.icon).toEqual(oldStyle.icon);
+    expect(mainAfter.color).toBe(oldStyle.color);
+    expect(mainAfter.keepAlive).toBe(true);
+    expect((await h.db.groups.get(existTool.id))!.icon).toEqual({ kind: 'lucide', value: 'Wrench' });
+    expect((await h.db.groups.get(existTool.id))!.color).toBe('#defdef');
+    expect((await h.db.groups.get(existDoc.id))!.icon).toEqual({ kind: 'lucide', value: 'BookOpen' });
+    expect((await h.db.groups.get(existDoc.id))!.color).toBe('#123123');
+    // 条目各自追加在目标分组原有条目之后
+    const ordered = async (gid: string) =>
+      (await h.db.entries.where('groupId').equals(gid).toArray()).sort((x, y) => (x.order < y.order ? -1 : 1)).map((e) => e.url);
+    expect(await ordered(existMain.id)).toEqual(['https://old-main.com', 'https://d.com']);
+    expect(await ordered(existTool.id)).toEqual(['https://old-tool.com', 'https://tool.com']);
+    expect(await ordered(existDoc.id)).toEqual(['https://old-doc.com', 'https://doc.com']);
+    expect((await h.db.entries.get(doc.id))!.spaceId).toBe(extra.id);
+    expect((await h.db.entries.get(tool.id))!.spaceId).toBe(archive.id);
+    expect(await h.db.spaces.get(src.id)).toBeUndefined();
+    // 视图切到主目标
+    expect((await h.db.windows.get(1))!.spaceId).toBe(archive.id);
+  });
+
+  it('主目标为新建 Space，split 可放到其他已有 Space，未配置的跟主目标', async () => {
+    const { h, src } = await baseSetup();
+    await h.cmd(() =>
+      h.engine.updateSpace(src.id, { name: '工作', emoji: '💼', icon: { kind: 'lucide', value: 'Briefcase' }, color: '#123456' }),
+    );
+    const gDoc = await h.cmd(() => h.engine.createGroup(src.id, '文档'));
+    const gTool = await h.cmd(() => h.engine.createGroup(src.id, '工具'));
+    const gOther = await h.cmd(() => h.engine.createGroup(src.id, '其他'));
+    await h.fake.userOpen(1, 'https://doc.com');
+    await h.fake.userOpen(1, 'https://tool.com');
+    await h.fake.userOpen(1, 'https://other.com');
+    await h.settle();
+    const doc = (await h.entryByUrl('https://doc.com'))!;
+    const tool = (await h.entryByUrl('https://tool.com'))!;
+    const other = (await h.entryByUrl('https://other.com'))!;
+    await h.cmd(() => h.engine.moveEntries([doc.id], gDoc, null));
+    await h.cmd(() => h.engine.moveEntries([tool.id], gTool, null));
+    await h.cmd(() => h.engine.moveEntries([other.id], gOther, null));
+    await h.fake.userOpen(1, 'https://temp.com');
+    await h.settle();
+    const extra = await h.cmd(() => h.engine.createSpace('资料', '📚'));
+
+    const r = await h.cmd(() =>
+      h.engine.convertSpaceToGroup(src.id, {
+        target: { newSpaceName: '归档' },
+        groupName: '归档主',
+        groupIcon: { kind: 'lucide', value: 'Star' },
+        groupColor: '#fedcba',
+        innerGroups: 'split',
+        split: [
+          {
+            sourceGroupId: gDoc,
+            target: { spaceId: extra },
+            name: '文档新',
+            icon: { kind: 'lucide', value: 'BookOpen' },
+            color: '#123123',
+          },
+          { sourceGroupId: gTool, name: '工具新' },
+        ],
+      }),
+    );
+    expect(r.targetSpaceName).toBe('归档');
+    expect(r.movedEntries).toBe(5); // temp + d + doc + tool + other
+    expect(r.createdGroups).toBe(4); // 归档主 + 工具新 + 工作-其他 + 文档新
+    const archive = (await h.db.spaces.get(r.targetSpaceId))!;
+    expect(archive.name).toBe('归档');
+    expect(archive.icon).toBeTruthy();
+    expect(archive.color).toBeTruthy();
+    expect(await h.db.spaces.get(src.id)).toBeUndefined();
+    expect((await h.db.spaces.toArray()).map((s) => s.name).sort()).toEqual(['归档', '资料'].sort());
+
+    const main = (await h.db.groups.get(r.groupId))!;
+    expect(main.spaceId).toBe(archive.id);
+    expect(main.name).toBe('归档主');
+    expect(main.icon).toEqual({ kind: 'lucide', value: 'Star' });
+    expect(main.color).toBe('#fedcba');
+    const archiveNormals = (await h.db.groups.where('spaceId').equals(archive.id).toArray())
+      .filter((g) => g.kind === 'normal')
+      .sort((x, y) => (x.order < y.order ? -1 : 1));
+    expect(archiveNormals.map((g) => g.name)).toEqual(['归档主', '工具新', '工作-其他']);
+    const gToolTarget = archiveNormals.find((g) => g.name === '工具新')!;
+    const gOtherTarget = archiveNormals.find((g) => g.name === '工作-其他')!;
+    const extraNormals = (await h.db.groups.where('spaceId').equals(extra).toArray()).filter((g) => g.kind === 'normal');
+    expect(extraNormals.map((g) => g.name)).toEqual(['文档新']);
+    const gDocTarget = extraNormals[0];
+    expect(gDocTarget.icon).toEqual({ kind: 'lucide', value: 'BookOpen' });
+    expect(gDocTarget.color).toBe('#123123');
+
+    const ordered = async (gid: string) =>
+      (await h.db.entries.where('groupId').equals(gid).toArray()).sort((x, y) => (x.order < y.order ? -1 : 1)).map((e) => e.url);
+    expect(await ordered(main.id)).toEqual(['https://temp.com', 'https://d.com']);
+    expect(await ordered(gToolTarget.id)).toEqual(['https://tool.com']);
+    expect(await ordered(gOtherTarget.id)).toEqual(['https://other.com']);
+    expect(await ordered(gDocTarget.id)).toEqual(['https://doc.com']);
+    expect((await h.db.entries.get(doc.id))!.spaceId).toBe(extra);
+    expect((await h.db.entries.get(tool.id))!.spaceId).toBe(archive.id);
+    // 视图切到新建的主目标；lastSpaceId 也指向它
+    expect((await h.db.windows.get(1))!.spaceId).toBe(archive.id);
+    expect((await h.db.meta.get('lastSpaceId'))!.value).toBe(archive.id);
+    // 真实标签顺序：资料（文档新）在前，新建的归档在后
+    expect(h.fake.urls(1)).toEqual(['https://doc.com', 'https://temp.com', 'https://d.com', 'https://tool.com', 'https://other.com']);
+  });
+
+  it('split 目标为源 Space 本身 / 不存在时抛中文 Error，且不改动数据', async () => {
+    const { h, src } = await baseSetup();
+    await h.cmd(() => h.engine.updateSpace(src.id, { name: '工作' }));
+    const gDoc = await h.cmd(() => h.engine.createGroup(src.id, '文档'));
+    await h.fake.userOpen(1, 'https://doc.com');
+    await h.settle();
+    const doc = (await h.entryByUrl('https://doc.com'))!;
+    await h.cmd(() => h.engine.moveEntries([doc.id], gDoc, null));
+    const archive = await h.cmd(() => h.engine.createSpace('归档', '📦'));
+
+    await expect(
+      h.cmd(() =>
+        h.engine.convertSpaceToGroup(src.id, {
+          target: { spaceId: archive },
+          innerGroups: 'split',
+          split: [{ sourceGroupId: gDoc, target: { spaceId: src.id } }],
+        }),
+      ),
+    ).rejects.toThrow('目标 Space 不能是源 Space 本身');
+    await expect(
+      h.cmd(() =>
+        h.engine.convertSpaceToGroup(src.id, {
+          target: { spaceId: archive },
+          innerGroups: 'split',
+          split: [{ sourceGroupId: gDoc, target: { spaceId: 'missing-space' } }],
+        }),
+      ),
+    ).rejects.toThrow('目标 Space 不存在');
+    // 主目标新建 + split 目标不存在：报错且不会留下新建的 Space
+    await expect(
+      h.cmd(() =>
+        h.engine.convertSpaceToGroup(src.id, {
+          target: { newSpaceName: '新归档' },
+          innerGroups: 'split',
+          split: [{ sourceGroupId: gDoc, target: { spaceId: 'missing-space' } }],
+        }),
+      ),
+    ).rejects.toThrow('目标 Space 不存在');
+
+    expect(await h.db.spaces.get(src.id)).toBeTruthy();
+    expect(await h.db.groups.get(gDoc)).toBeTruthy();
+    expect((await h.db.entries.get(doc.id))!.spaceId).toBe(src.id);
+    expect((await h.db.entries.get(doc.id))!.groupId).toBe(gDoc);
+    expect((await h.db.spaces.toArray()).map((s) => s.name).sort()).toEqual(['工作', '归档'].sort());
+    expect((await h.db.groups.where('spaceId').equals(archive).toArray()).filter((g) => g.kind === 'normal')).toHaveLength(0);
+    expect((await h.db.windows.get(1))!.spaceId).toBe(src.id);
   });
 });

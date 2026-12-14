@@ -20,6 +20,8 @@ export class FakeChrome implements ChromeLike {
   engine!: Engine;
   pending = 0;
   clock = { now: 1_000_000 };
+  /** 调用过 reload 的 tabId（按顺序） */
+  reloads: number[] = [];
 
   private dispatch(fn: () => Promise<unknown>) {
     this.pending++;
@@ -94,7 +96,15 @@ export class FakeChrome implements ChromeLike {
       this.dispatch(() => this.engine.onTabUpdated(t.id!, { url, status: 'loading' }, s2));
       this.dispatch(() => this.engine.onTabUpdated(t.id!, { title: s2.title }, s2));
       if (p.active !== false) this.activate(t.id!);
+      // 加载完成：和真实 Chrome 一样派发 status: 'complete'（以休眠方式打开的标签靠它触发 discardWhenReady）
+      const s3 = { ...t };
+      this.dispatch(() => this.engine.onTabUpdated(t.id!, { status: 'complete' }, s3));
       return { ...t };
+    },
+    reload: async (id) => {
+      const t = this.tabList.find((x) => x.id === id);
+      if (!t) throw new Error('No tab ' + id);
+      this.reloads.push(id);
     },
     update: async (id, p) => {
       const t = this.tabList.find((x) => x.id === id);

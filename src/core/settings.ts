@@ -16,6 +16,8 @@ export interface Settings {
   linkOpenTarget?: 'temp' | 'opener';
   /** 打开已存在的网址：prompt = 提示；jump = 直接跳到已有条目 */
   duplicateAction?: 'prompt' | 'jump';
+  /** 浏览器重新打开时：restore = 恢复上次还开着的条目；none = 只对应 Chrome 自己恢复的标签 */
+  startupRestore?: 'restore' | 'none';
 
   // ---- 普通设置（有默认值）----
   /** 在插件外关闭（Ctrl+W、原生 ×、网页自关、关窗口） */
@@ -64,7 +66,7 @@ export interface Settings {
 export const THEME_IDS = ['indigo', 'graphite', 'aurora', 'sunset'] as const;
 export type ThemeId = (typeof THEME_IDS)[number];
 
-export type FirstAskKey = 'spaceSwitchMode' | 'linkOpenTarget' | 'duplicateAction';
+export type FirstAskKey = 'spaceSwitchMode' | 'linkOpenTarget' | 'duplicateAction' | 'startupRestore';
 
 export const DEFAULT_SETTINGS: Settings = {
   externalCloseGrouped: 'close',
@@ -113,7 +115,7 @@ export function normalizeSettings(raw: unknown): Settings {
   for (const k of ['spaceSort', 'groupSort', 'entrySort'] as const) {
     if (!SORT_MODES.includes(s[k])) s[k] = 'custom';
   }
-  for (const k of ['spaceSwitchMode', 'linkOpenTarget', 'duplicateAction'] as const) {
+  for (const k of ['spaceSwitchMode', 'linkOpenTarget', 'duplicateAction', 'startupRestore'] as const) {
     if (s[k] === null) delete s[k];
   }
   return s;

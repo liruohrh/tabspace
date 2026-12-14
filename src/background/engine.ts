@@ -4,7 +4,17 @@ import { getMeta, setMeta } from '../core/db';
 import type { LinkImportData, LinkImportLink } from '../core/linkImport';
 import type { Ask, Entry, Group, GroupKind, LogCat, LogLevel, RemoveReason, RemovedEntry, Space } from '../core/model';
 import { NO_TAB, isOpen } from '../core/model';
-import { byOrder, computeMoves, desiredWindowOrder, keyAfter, keyBetween, reorderFromNative, sortConfigOf, sortGroups } from '../core/order';
+import {
+  byOrder,
+  computeMoves,
+  desiredWindowOrder,
+  keyAfter,
+  keyBetween,
+  reorderFromNative,
+  sortConfigOf,
+  sortEntries,
+  sortGroups,
+} from '../core/order';
 import { type ReclaimExplain, type ReclaimInput, canDiscard, explainReclaim, externalCloseAction, isTrivialUrl, keepTargetGroup, urlKey } from '../core/policy';
 import { type Candidate, inferWindowSpace, matchTabs } from '../core/reconcile';
 import type { Settings } from '../core/settings';
@@ -21,6 +31,7 @@ export interface ChromeLike {
     remove(ids: number | number[]): Promise<void>;
     move(id: number, p: chrome.tabs.MoveProperties): Promise<Tab | Tab[]>;
     discard(id: number): Promise<Tab | undefined>;
+    reload(id: number): Promise<void>;
   };
   windows: {
     getAll(q?: chrome.windows.QueryOptions): Promise<chrome.windows.Window[]>;
@@ -35,6 +46,24 @@ const label = (e: Pick<Entry, 'title' | 'url'>) => e.title || e.url;
 const RESTORE_HINT_MS = 10 * 60_000; // 插件外关闭后 10 分钟内重新打开（如 Ctrl+Shift+T）可对应回原条目
 const BOOT_GRACE_MS = 2 * 60_000; // 浏览器启动后 2 分钟内恢复的标签都尝试对应
 const WINDOW_REMOVED_MATCH_MS = 7 * 86400_000;
+const PENDING_STARTUP_RESTORE_KEY = 'pendingStartupRestore';
+
+/** 浏览器重启后、等待用户决定是否恢复的快照（存 meta，JSON 序列化） */
+interface PendingStartupRestore {
+  /** 上次还开着、但没被 Chrome 恢复的标签对应回原条目的条目（附重启前所在窗口） */
+  entries: { entryId: string; windowId: number }[];
+  /** 重启前的窗口 → 现在的窗口（由已对应上的标签推断） */
+  windowMap: Record<string, number>;
+  /** 重启前各窗口显示的 Space */
+  windowSpaces: Record<string, string>;
+}
+
+/** 编辑条目时把网址规范化：去空白；没有协议头时补 https:// */
+function normalizeEntryUrl(raw: string): string {
+  const url = raw.trim();
+  if (!url) return '';
+  return /^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `https://${url}`;
+}
 
 export type BootKind = 'install' | 'startup' | 'wake';
 
@@ -53,6 +82,8 @@ export class Engine {
   private discardWhenReady = new Set<number>();
   /** 插件正在关闭的标签：忽略它们迟到的事件，避免生成幽灵条目 */
   private closingTabs = new Set<number>();
+  /** 重启恢复时「激活标签但不改变窗口视图」：自动激活的恢复标签不要把视图从重启前的 Space 切走 */
+  private keepViewOnActivate = new Set<number>();
   private windowTypes = new Map<number, string>();
   private now: () => number;
   private uuid: () => string;
@@ -287,7 +318,9 @@ export class Engine {
       const ids = new Set(entries.map((e) => e.id));
       const asks = await this.db.asks.toArray();
       await this.db.asks.bulkDelete(
-        asks.filter((a) => ids.has(a.entryId) || (a.type === 'duplicate' && ids.has(a.existingEntryId))).map((a) => a.id),
+        asks
+          .filter((a) => a.type !== 'startupRestore' && (ids.has(a.entryId) || (a.type === 'duplicate' && ids.has(a.existingEntryId))))
+          .map((a) => a.id),
       );
     });
   }
@@ -379,6 +412,7 @@ export class Engine {
   async onTabRemoved(tabId: number, info: chrome.tabs.OnRemovedInfo) {
     this.discardWhenReady.delete(tabId);
     this.closingTabs.delete(tabId);
+    this.keepViewOnActivate.delete(tabId);
     const entry = await this.entryByTab(tabId);
     if (!entry) return; // 插件自己关闭的标签已提前解绑
     const group = await this.db.groups.get(entry.groupId);
@@ -418,6 +452,8 @@ export class Engine {
     // 分组 / Space 的「最近使用」跟着条目走（按最近使用排序用）
     await this.db.groups.update(entry.groupId, { lastUsedAt: now });
     await this.db.spaces.update(entry.spaceId, { lastUsedAt: now });
+    // 重启恢复时自动激活的标签：保留刚恢复的窗口视图（重启前该窗口的 Space）
+    if (this.keepViewOnActivate.delete(info.tabId)) return;
     const v = await this.db.windows.get(info.windowId);
     if (!v || v.spaceId !== entry.spaceId) await this.setView(info.windowId, entry.spaceId);
   }
@@ -540,6 +576,147 @@ export class Engine {
     return entry;
   }
 
+  // ---- 浏览器重启恢复 ----
+
+  /** 当前所有普通（非无痕）窗口 */
+  private async normalWindows(): Promise<chrome.windows.Window[]> {
+    try {
+      const wins = await this.c.windows.getAll({ windowTypes: ['normal'] });
+      return wins.filter((w) => w.id !== undefined && w.type === 'normal' && !w.incognito);
+    } catch {
+      return [];
+    }
+  }
+
+  /** 重启恢复的兜底窗口：当前聚焦的普通窗口，否则第一个普通窗口 */
+  private async pickRestoreWindow(): Promise<number | undefined> {
+    const wins = await this.normalWindows();
+    return (wins.find((w) => w.focused) ?? wins[0])?.id;
+  }
+
+  private async readPendingStartupRestore(): Promise<PendingStartupRestore | null> {
+    const raw = await getMeta<unknown>(PENDING_STARTUP_RESTORE_KEY, null, this.db);
+    if (raw === null || raw === undefined || raw === '') return null;
+    try {
+      const v = (typeof raw === 'string' ? JSON.parse(raw) : raw) as Partial<PendingStartupRestore> | null;
+      if (!v || !Array.isArray(v.entries)) return null;
+      return {
+        entries: v.entries.filter(
+          (x): x is { entryId: string; windowId: number } =>
+            !!x && typeof x.entryId === 'string' && typeof x.windowId === 'number',
+        ),
+        windowMap: v.windowMap && typeof v.windowMap === 'object' ? v.windowMap : {},
+        windowSpaces: v.windowSpaces && typeof v.windowSpaces === 'object' ? v.windowSpaces : {},
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /** 清掉待恢复快照和 startupRestore 询问（boot 重新计算、resolve、dismiss 时用） */
+  private async clearStartupRestoreState() {
+    await this.db.meta.delete(PENDING_STARTUP_RESTORE_KEY);
+    await this.db.asks.where('type').equals('startupRestore').delete();
+  }
+
+  /**
+   * 按快照恢复上次还开着、Chrome 没恢复的条目：
+   * 旧窗口能映射到仍存在的窗口就进那个窗口，否则进 fallbackWindowId；
+   * 每窗口选 lastActiveAt 最新的作为激活项（activate=false 时全部非激活，加载后休眠）；
+   * 同时把能对应上的窗口视图恢复为重启前该窗口的 Space。
+   */
+  private async restoreStartupSnapshot(
+    snapshot: PendingStartupRestore,
+    fallbackWindowId: number | undefined,
+    opts: { activate?: boolean } = {},
+  ): Promise<number> {
+    const activate = opts.activate ?? true;
+    const existing = new Set((await this.normalWindows()).map((w) => w.id!));
+    const oldWindowByEntry = new Map<string, number>();
+    for (const row of snapshot.entries) if (!oldWindowByEntry.has(row.entryId)) oldWindowByEntry.set(row.entryId, row.windowId);
+    const entries = (await this.db.entries.bulkGet([...oldWindowByEntry.keys()])).filter((e): e is Entry => !!e && !isOpen(e));
+    const spaces = await this.db.spaces.toArray();
+    const spaceIds = new Set(spaces.map((sp) => sp.id));
+    const groups = await this.db.groups.toArray();
+    const s = await this.getSettings();
+
+    // 重启前窗口 → 新窗口的视图（能对应到仍存在的窗口时）
+    const viewToSet = new Map<number, string>();
+    for (const [oldKey, newW] of Object.entries(snapshot.windowMap)) {
+      if (!existing.has(newW) || viewToSet.has(newW)) continue;
+      const sid = snapshot.windowSpaces[String(Number(oldKey))];
+      if (sid && spaceIds.has(sid)) viewToSet.set(newW, sid);
+    }
+
+    const byWindow = new Map<number, { entry: Entry; oldWindowId: number }[]>();
+    for (const e of entries) {
+      const oldWindowId = oldWindowByEntry.get(e.id)!;
+      const mapped = snapshot.windowMap[String(oldWindowId)];
+      const target = mapped !== undefined && existing.has(mapped) ? mapped : fallbackWindowId;
+      if (target === undefined) continue;
+      (byWindow.get(target) ?? byWindow.set(target, []).get(target)!).push({ entry: e, oldWindowId });
+    }
+
+    const touched = new Set<number>();
+    const activeTabByWindow = new Map<number, { tabId: number; spaceId: string }>();
+    let restored = 0;
+    for (const [target, list] of byWindow) {
+      const ordered = desiredWindowOrder(list.map((x) => x.entry), groups, spaces, sortConfigOf(s));
+      // 每窗口选 lastActiveAt 最新的作为激活项；activate=false 时全部按非激活处理
+      let activeId: string | undefined;
+      if (activate) {
+        let best = -Infinity;
+        for (const e of ordered) {
+          if (e.lastActiveAt > best) {
+            best = e.lastActiveAt;
+            activeId = e.id;
+          }
+        }
+      }
+      for (const e of ordered) {
+        const isTarget = e.id === activeId;
+        const tab = await this.c.tabs.create({ windowId: target, url: e.url, active: isTarget });
+        await this.db.entries.update(e.id, {
+          tabId: tab.id!,
+          windowId: target,
+          discarded: false,
+          audible: false,
+          wasOpen: false,
+          restoreHint: null,
+          fresh: false,
+        });
+        if (isTarget) activeTabByWindow.set(target, { tabId: tab.id!, spaceId: e.spaceId });
+        else this.discardWhenReady.add(tab.id!);
+        restored++;
+      }
+      touched.add(target);
+      // 落到兜底窗口的条目：没有映射视图时，按这些条目重启前所在窗口的 Space 恢复视图
+      if (!viewToSet.has(target)) {
+        const votes = new Map<string, number>();
+        for (const x of list) {
+          const v = snapshot.windowSpaces[String(x.oldWindowId)];
+          if (v && spaceIds.has(v)) votes.set(v, (votes.get(v) ?? 0) + 1);
+        }
+        let bestView: string | undefined;
+        let bestN = 0;
+        for (const [v, n] of votes)
+          if (n > bestN) {
+            bestN = n;
+            bestView = v;
+          }
+        if (bestView) viewToSet.set(target, bestView);
+      }
+    }
+    for (const [w, sid] of viewToSet) {
+      await this.setView(w, sid);
+      // 自动激活的恢复标签若属于别的 Space，不要让它的激活事件把刚恢复的视图切走
+      const active = activeTabByWindow.get(w);
+      if (active && active.spaceId !== sid) this.keepViewOnActivate.add(active.tabId);
+    }
+    touched.forEach((w) => this.requestOrderSync(w));
+    return restored;
+  }
+
   /**
    * SW 启动时调用。
    * - install：首次安装，导入现有标签
@@ -549,6 +726,7 @@ export class Engine {
   async boot(kind: BootKind) {
     await this.ensureSpace();
     if (kind === 'install') {
+      await this.clearStartupRestoreState();
       await this.importCurrentTabs();
       await this.log('info', 'boot', `首次安装：已导入 ${await this.db.entries.count()} 个标签`);
       return;
@@ -572,10 +750,15 @@ export class Engine {
     await this.log(kind === 'startup' ? 'info' : 'debug', 'boot', kind === 'startup' ? `浏览器启动：重新对应 ${tabs.length} 个标签` : `后台唤醒：校正 ${tabs.length} 个标签的绑定`);
 
     if (kind === 'startup') {
+      // 上一次启动留下的待恢复询问 / 快照已经过时，本次启动会重新计算
+      await this.clearStartupRestoreState();
+      // 清空窗口视图 / 解绑之前，先记下上次还开着的条目和上次各窗口显示的 Space
+      const bound = await this.db.entries.where('tabId').notEqual(NO_TAB).toArray();
+      const prevViews = await this.db.windows.toArray();
+      const prevWindowByEntry = new Map(bound.map((e) => [e.id, e.windowId]));
       await setMeta('bootGraceUntil', now + BOOT_GRACE_MS, this.db);
       await this.db.windows.clear();
       // 上次还开着的条目全部失效
-      const bound = await this.db.entries.where('tabId').notEqual(NO_TAB).toArray();
       const hints = new Map<string, number>();
       {
         const groups = await this.db.groups.toArray();
@@ -618,10 +801,26 @@ export class Engine {
       );
       const removedById = new Map(removed.map((r) => [r.id, r]));
       const winSpaces = new Map<number, string[]>();
+      const matchedIds = new Set<string>();
+      // 旧窗口 → 新窗口的投票：已对应上的条目（重启前开在哪个窗口、现在在哪个窗口）
+      const windowVotes = new Map<number, Map<number, number>>();
+      const vote = (oldWindowId: number, newWindowId: number) => {
+        const m = windowVotes.get(oldWindowId) ?? windowVotes.set(oldWindowId, new Map()).get(oldWindowId)!;
+        m.set(newWindowId, (m.get(newWindowId) ?? 0) + 1);
+      };
       for (const t of tabs) {
         let id = match.get(t.id!);
         if (!id) continue;
-        if (id.startsWith('removed:')) id = (await this.reviveRemoved(removedById.get(id.slice(8))!)).id;
+        let oldWindowId: number | undefined;
+        if (id.startsWith('removed:')) {
+          const r = removedById.get(id.slice(8))!;
+          oldWindowId = r.entry.windowId;
+          id = (await this.reviveRemoved(r)).id;
+        } else {
+          oldWindowId = prevWindowByEntry.get(id);
+        }
+        matchedIds.add(id);
+        if (oldWindowId !== undefined) vote(oldWindowId, t.windowId);
         await this.db.entries.update(id, {
           tabId: t.id!,
           windowId: t.windowId,
@@ -635,6 +834,57 @@ export class Engine {
       for (const [wid, sids] of winSpaces) {
         const sid = inferWindowSpace(sids);
         if (sid) await this.setView(wid, sid);
+      }
+
+      // 旧窗口 → 新窗口：同一旧窗口对应到已匹配标签最多的那个新窗口
+      const windowMap = new Map<number, number>();
+      for (const [oldW, counts] of windowVotes) {
+        let bestNew: number | undefined;
+        let bestN = 0;
+        for (const [nw, n] of counts)
+          if (n > bestN) {
+            bestN = n;
+            bestNew = nw;
+          }
+        if (bestNew !== undefined) windowMap.set(oldW, bestNew);
+      }
+      const snapshot: PendingStartupRestore = {
+        entries: bound
+          .filter((e) => !matchedIds.has(e.id))
+          .map((e) => ({ entryId: e.id, windowId: prevWindowByEntry.get(e.id) ?? e.windowId })),
+        windowMap: Object.fromEntries([...windowMap].map(([o, n]) => [String(o), n])),
+        windowSpaces: Object.fromEntries(prevViews.map((v) => [String(v.windowId), v.spaceId])),
+      };
+      const s = await this.getSettings();
+      if (s.startupRestore === 'restore') {
+        if (snapshot.entries.length || Object.keys(snapshot.windowMap).length) {
+          const fallback = await this.pickRestoreWindow();
+          const restored = await this.restoreStartupSnapshot(snapshot, fallback, { activate: true });
+          const data = { restored, unresolved: snapshot.entries.length, windows: Object.keys(snapshot.windowMap).length };
+          if (restored > 0) await this.log('info', 'restore', `重新打开浏览器：补开 ${restored} 个未对应的上次打开条目`, data);
+          else if (snapshot.entries.length) await this.log('warn', 'restore', `重新打开浏览器：${snapshot.entries.length} 个待恢复条目未能恢复（没有可用窗口）`, data);
+          else await this.log('debug', 'restore', '重新打开浏览器：上次还开着的条目都已对应，窗口视图已恢复', data);
+        }
+      } else if (s.startupRestore === 'none') {
+        if (snapshot.entries.length)
+          await this.log('info', 'restore', `重新打开浏览器：按设置不自动恢复 ${snapshot.entries.length} 个上次还开着的条目`);
+      } else if (s.startupRestore === undefined && bound.length > 0) {
+        // 首次询问：本次先不恢复，存下快照并生成询问，侧边栏回答后调用 resolveStartupRestore / dismissStartupRestore。
+        // 即使 Chrome 已经把标签都恢复回来了也询问一次，否则用户可能永远没机会配置以后的重启行为。
+        await setMeta(PENDING_STARTUP_RESTORE_KEY, JSON.stringify(snapshot), this.db);
+        await this.db.asks.add({ id: this.uuid(), type: 'startupRestore', createdAt: now });
+        await this.log(
+          'info',
+          'restore',
+          snapshot.entries.length
+            ? `重新打开浏览器：${snapshot.entries.length} 个上次还开着的条目待确认是否恢复`
+            : '重新打开浏览器：上次还开着的标签已由 Chrome 恢复，待确认以后是否自动恢复',
+          {
+            unresolved: snapshot.entries.length,
+            matched: bound.length - snapshot.entries.length,
+            windows: Object.keys(snapshot.windowMap).length,
+          },
+        );
       }
       for (const t of tabs) if (!match.has(t.id!)) await this.createEntryForTab(t);
     } else {
@@ -963,7 +1213,11 @@ export class Engine {
         order: keyAfter(await this.lastEntryOrder(target.id)),
         initialUrl: e.url,
       });
-      await this.db.asks.where('type').equals('linkOpenTarget').filter((a) => a.entryId === e.id).delete();
+      await this.db.asks
+        .where('type')
+        .equals('linkOpenTarget')
+        .filter((a) => a.type === 'linkOpenTarget' && a.entryId === e.id)
+        .delete();
       if (isOpen(e)) this.requestOrderSync(e.windowId);
     }
   }
@@ -989,7 +1243,11 @@ export class Engine {
       await this.db.entries.update(e.id, { groupId, spaceId: group.spaceId, order });
       if (isOpen(e)) windows.add(e.windowId);
     }
-    await this.db.asks.where('type').equals('linkOpenTarget').filter((a) => moving.has(a.entryId)).delete();
+    await this.db.asks
+      .where('type')
+      .equals('linkOpenTarget')
+      .filter((a) => a.type === 'linkOpenTarget' && moving.has(a.entryId))
+      .delete();
     windows.forEach((w) => this.requestOrderSync(w));
   }
 
@@ -1004,6 +1262,75 @@ export class Engine {
       const target = g?.kind === 'temp' ? temp : def;
       await this.moveEntries([e.id], target.id, null);
     }
+  }
+
+  /**
+   * 把普通分组移到另一个 Space 的末尾，分组里的条目一起移动。
+   * 临时区 / 默认分组、同一个 Space、目标不存在都是 no-op；不改窗口当前显示的 Space（UI 负责提示 / 前往）。
+   */
+  async moveGroup(groupId: string, targetSpaceId: string) {
+    const g = await this.db.groups.get(groupId);
+    if (!g || g.kind !== 'normal' || g.spaceId === targetSpaceId) return;
+    const target = await this.db.spaces.get(targetSpaceId);
+    if (!target) return;
+    const normals = (await this.db.groups.where('spaceId').equals(targetSpaceId).toArray())
+      .filter((x) => x.kind === 'normal' && x.id !== groupId)
+      .sort(byOrder);
+    const order = keyAfter(normals.at(-1)?.order);
+    const entries = await this.db.entries.where('groupId').equals(groupId).toArray();
+    await this.db.transaction('rw', this.db.groups, this.db.entries, async () => {
+      if (entries.length)
+        await this.db.entries.bulkUpdate(entries.map((e) => ({ key: e.id, changes: { spaceId: targetSpaceId } })));
+      await this.db.groups.update(groupId, { spaceId: targetSpaceId, order });
+    });
+    // 已打开条目的绑定不变，但顺序分组变了，需要重新同步真实标签顺序
+    new Set(entries.filter(isOpen).map((e) => e.windowId)).forEach((w) => this.requestOrderSync(w));
+    await this.log('info', 'space', `分组「${g.name}」移到 Space「${target.name}」（${entries.length} 个条目）`, {
+      groupId,
+      fromSpaceId: g.spaceId,
+      toSpaceId: targetSpaceId,
+    });
+  }
+
+  /**
+   * 把普通分组里的全部条目并入目标分组（「组移动到组里就是合并进去」）：
+   * 条目追加在目标分组现有条目之后，保留源分组的显示顺序；源分组记录删除。
+   * 目标可以是默认分组 / 普通分组，甚至临时区（条目随之成为临时区条目）；
+   * 源分组不存在 / 目标不存在 / 两者相同 / 源不是普通分组（临时区、默认分组）都是 no-op；不改窗口视图。
+   */
+  async mergeGroup(sourceGroupId: string, targetGroupId: string) {
+    if (sourceGroupId === targetGroupId) return;
+    const source = await this.db.groups.get(sourceGroupId);
+    if (!source || source.kind !== 'normal') return;
+    const target = await this.db.groups.get(targetGroupId);
+    if (!target) return;
+    const s = await this.getSettings();
+    const entries = sortEntries(await this.db.entries.where('groupId').equals(sourceGroupId).toArray(), s.entrySort);
+    await this.db.transaction('rw', [this.db.groups, this.db.entries, this.db.asks], async () => {
+      if (entries.length) {
+        let last = await this.lastEntryOrder(targetGroupId);
+        const changes = entries.map((e) => {
+          last = keyAfter(last);
+          return { key: e.id, changes: { groupId: targetGroupId, spaceId: target.spaceId, order: last } };
+        });
+        await this.db.entries.bulkUpdate(changes);
+        // 条目已离开临时区：清掉对应的「链接新开」首次询问
+        const ids = new Set(entries.map((e) => e.id));
+        const asks = (await this.db.asks.where('type').equals('linkOpenTarget').toArray()) as Extract<Ask, { type: 'linkOpenTarget' }>[];
+        const stale = asks.filter((a) => ids.has(a.entryId)).map((a) => a.id);
+        if (stale.length) await this.db.asks.bulkDelete(stale);
+      }
+      await this.db.groups.delete(sourceGroupId);
+    });
+    // 已打开条目保持绑定，但分组 / Space 变了，涉及窗口重新同步真实标签顺序
+    new Set(entries.filter(isOpen).map((e) => e.windowId)).forEach((w) => this.requestOrderSync(w));
+    await this.log('info', 'space', `分组「${source.name}」并入分组「${target.name}」（${entries.length} 个条目）`, {
+      sourceGroupId,
+      targetGroupId,
+      fromSpaceId: source.spaceId,
+      toSpaceId: target.spaceId,
+      movedEntries: entries.length,
+    });
   }
 
   async setKeepAlive(kind: 'entry' | 'group' | 'space', ids: string[], value: boolean) {
@@ -1024,6 +1351,43 @@ export class Engine {
     if (!e || !e.initialUrl) return;
     if (isOpen(e)) await this.c.tabs.update(e.tabId, { url: e.initialUrl });
     else await this.db.entries.update(e.id, { url: e.initialUrl });
+  }
+
+  /**
+   * 编辑条目：改标题 / 网址。网址 trim，没写协议头时补 https://；
+   * 改网址时把初始页也设为新网址、清掉 fresh，条目已打开则让标签导航到新网址。
+   */
+  async updateEntry(entryId: string, patch: { title?: string; url?: string }) {
+    const e = await this.db.entries.get(entryId);
+    if (!e) return;
+    const changes: Partial<Entry> = {};
+    let newUrl: string | undefined;
+    if (patch.url !== undefined) {
+      const u = normalizeEntryUrl(patch.url);
+      if (u && u !== e.url) {
+        newUrl = u;
+        changes.url = u;
+        changes.initialUrl = u;
+        changes.fresh = false;
+      }
+    }
+    if (patch.title !== undefined) changes.title = patch.title;
+    if (!Object.keys(changes).length) return;
+    await this.db.entries.update(e.id, changes);
+    if (newUrl && isOpen(e)) await this.c.tabs.update(e.tabId, { url: newUrl });
+  }
+
+  /** 刷新已打开条目对应的标签；未打开返回 false（不抛错） */
+  async reloadEntry(entryId: string): Promise<boolean> {
+    const e = await this.db.entries.get(entryId);
+    if (!e || !isOpen(e)) return false;
+    try {
+      await this.c.tabs.reload(e.tabId);
+      return true;
+    } catch (err) {
+      await this.log('warn', 'cmd', `刷新失败：${label(e)}：${(err as Error)?.message ?? err}`, { tabId: e.tabId });
+      return false;
+    }
   }
 
   /**
@@ -1158,6 +1522,47 @@ export class Engine {
     this.requestOrderSync(windowId);
   }
 
+  /**
+   * 在条目所在分组里紧跟着它新开一个空白标签页（active）：
+   * 新条目直接写入 DB 并绑定新 tabId（避免 onCreated 生成临时幽灵条目），
+   * 放在 entry 的 group / space，排序紧挨在 entry 后面；临时区也一样。
+   */
+  async newTabAfterEntry(entryId: string, windowId: number) {
+    const e = await this.db.entries.get(entryId);
+    if (!e) return;
+    const group = await this.db.groups.get(e.groupId);
+    if (!group) return;
+    const siblings = (await this.db.entries.where('groupId').equals(group.id).toArray()).sort(byOrder);
+    const i = siblings.findIndex((x) => x.id === e.id);
+    const order = i >= 0 ? keyBetween(siblings[i].order, siblings[i + 1]?.order) : keyAfter(await this.lastEntryOrder(group.id));
+    const tab = await this.c.tabs.create({ windowId, active: true });
+    const url = tab.url || tab.pendingUrl || 'chrome://newtab/';
+    await this.db.entries.add({
+      id: this.uuid(),
+      spaceId: group.spaceId,
+      groupId: group.id,
+      url,
+      initialUrl: url,
+      title: '新标签页',
+      favIconUrl: '',
+      order,
+      keepAlive: false,
+      openerEntryId: null,
+      wasOpen: false,
+      createdAt: this.now(),
+      lastActiveAt: this.now(),
+      tabId: tab.id!,
+      windowId,
+      discarded: false,
+      audible: false,
+      restoreHint: null,
+      fresh: true,
+    });
+    const v = await this.db.windows.get(windowId);
+    if (!v || v.spaceId !== group.spaceId) await this.setView(windowId, group.spaceId);
+    this.requestOrderSync(windowId);
+  }
+
   /** 删除 Space：条目移入「最近移除」；显示它的窗口切到另一个 Space。至少保留一个 Space。 */
   async deleteSpace(spaceId: string) {
     const spaces = (await this.db.spaces.toArray()).sort(byOrder);
@@ -1170,6 +1575,219 @@ export class Engine {
     await this.removeEntries(entries.map((e) => e.id), 'space-deleted');
     await this.db.groups.where('spaceId').equals(spaceId).delete();
     await this.db.spaces.delete(spaceId);
+  }
+
+  /**
+   * 把一个 Space 转成目标 Space 里的一个分组：
+   * - 主分组：名称默认源 Space 名（groupName 覆盖），图标默认沿用源 Space（groupIcon=null 明确无图标），颜色默认沿用源 Space（groupColor 覆盖）；
+   * - 源临时区和默认分组的条目进主分组；源普通分组按 innerGroups 合并进主分组，
+   *   或各自建成一个分组（名字默认「源Space名-分组名」，split 里可按源分组单独指定名字 / 图标 / 颜色 / 目标 Space）；
+   * - 每个目标 Space 独立维护普通分组顺序与同名复用；条目追加在目标分组现有条目之后；
+   * - 显示源 Space 的窗口切到主目标 Space，删除源 Space。
+   */
+  async convertSpaceToGroup(
+    spaceId: string,
+    opts: {
+      target: { spaceId: string } | { newSpaceName: string };
+      groupName?: string;
+      /** undefined = 沿用源 Space 图标；null = 明确不要图标 */
+      groupIcon?: Group['icon'] | null;
+      /** undefined / 空 = 沿用源 Space 颜色 */
+      groupColor?: string;
+      innerGroups: 'merge' | 'split';
+      /** split 模式下按源普通分组单独配置；未出现的源普通分组按旧默认处理 */
+      split?: {
+        sourceGroupId: string;
+        /** 不传 = 跟主目标；传了则放到该 Space */
+        target?: { spaceId: string };
+        /** 不传 = `${源Space名}-${分组名}` */
+        name?: string;
+        /** undefined = 沿用源分组图标；null = 明确无图标 */
+        icon?: Group['icon'] | null;
+        /** 不传 / 空 = 沿用源分组颜色 */
+        color?: string;
+      }[];
+    },
+  ): Promise<{ targetSpaceId: string; groupId: string; targetSpaceName: string; movedEntries: number; createdGroups: number }> {
+    const src = await this.db.spaces.get(spaceId);
+    if (!src) throw new Error('源 Space 不存在');
+    const targetInput = opts?.target;
+    if (!targetInput) throw new Error('缺少目标 Space');
+    const targetExistingId = 'spaceId' in targetInput ? targetInput.spaceId : undefined;
+    const newSpaceName = 'newSpaceName' in targetInput ? String(targetInput.newSpaceName ?? '').trim() : '';
+    if (targetExistingId !== undefined) {
+      if (targetExistingId === spaceId) throw new Error('目标 Space 不能是源 Space 本身');
+      if (!(await this.db.spaces.get(targetExistingId))) throw new Error('目标 Space 不存在');
+    } else if (!newSpaceName) {
+      throw new Error('新 Space 名称不能为空');
+    }
+    const mainName = (opts.groupName ?? '').trim() || src.name;
+    const mainIcon: Group['icon'] = opts.groupIcon === undefined ? spaceIconOf(src) : opts.groupIcon;
+    const mainColor = (opts.groupColor ?? '').trim() || src.color;
+    const innerMode: 'merge' | 'split' = opts.innerGroups === 'split' ? 'split' : 'merge';
+    const s = await this.getSettings();
+
+    // 读源 Space 的分组与条目（按 groupId 和 spaceId 各取一次再取并集，容忍数据不一致）
+    const srcGroups = await this.db.groups.where('spaceId').equals(spaceId).toArray();
+    const srcGroupIds = srcGroups.map((g) => g.id);
+    const byGroup = srcGroupIds.length ? await this.db.entries.where('groupId').anyOf(srcGroupIds).toArray() : [];
+    const bySpace = await this.db.entries.where('spaceId').equals(spaceId).toArray();
+    const srcEntries = [...new Map([...byGroup, ...bySpace].map((e) => [e.id, e])).values()];
+    const srcGroupById = new Map(srcGroups.map((g) => [g.id, g]));
+    const orderedSrcGroups = sortGroups(srcGroups, s.tempPosition, s.groupSort);
+    const srcNormalGroups = orderedSrcGroups.filter((g) => g.kind === 'normal');
+    const entriesOf = (groupId: string) => sortEntries(srcEntries.filter((e) => e.groupId === groupId), s.entrySort);
+    const dangling = sortEntries(srcEntries.filter((e) => !srcGroupById.has(e.groupId)), s.entrySort);
+    const movedWindows = new Set(srcEntries.filter(isOpen).map((e) => e.windowId));
+
+    // split 配置按 sourceGroupId 索引；只对实际存在的源普通分组生效
+    const splitConfig = new Map((opts.split ?? []).map((c) => [c.sourceGroupId, c] as const));
+    // split 目标 Space 校验（分别是已有 Space，不能是源 Space 自身）
+    if (innerMode === 'split') {
+      for (const g of srcNormalGroups) {
+        const cfg = splitConfig.get(g.id);
+        if (!cfg?.target) continue;
+        const tid = cfg.target.spaceId;
+        if (tid === spaceId) throw new Error('目标 Space 不能是源 Space 本身');
+        if (!(await this.db.spaces.get(tid))) throw new Error('目标 Space 不存在');
+      }
+    }
+
+    const result = await this.db.transaction(
+      'rw',
+      [this.db.spaces, this.db.groups, this.db.entries, this.db.windows, this.db.asks, this.db.meta],
+      async () => {
+        const target =
+          targetExistingId !== undefined ? (await this.db.spaces.get(targetExistingId))! : await this.createSpaceInternal(newSpaceName);
+
+        // 每个目标 Space 独立维护普通分组的同名复用与末尾追加顺序（split 可以分到不同 Space）
+        const spaceStates = new Map<string, { byName: Map<string, Group>; lastOrder: string | null }>();
+        const stateOf = async (targetSpaceId: string) => {
+          let st = spaceStates.get(targetSpaceId);
+          if (!st) {
+            const normals = (await this.db.groups.where('spaceId').equals(targetSpaceId).toArray())
+              .filter((x) => x.kind === 'normal')
+              .sort(byOrder);
+            st = { byName: new Map(normals.map((x) => [x.name.trim(), x])), lastOrder: normals.at(-1)?.order ?? null };
+            spaceStates.set(targetSpaceId, st);
+          }
+          return st;
+        };
+        let createdGroups = 0;
+
+        /** 在指定目标 Space 里取同名普通分组；没有就新建并追加在该 Space 普通分组末尾 */
+        const ensureGroup = async (
+          targetSpaceId: string,
+          name: string,
+          style: { icon?: Group['icon']; color: string; keepAlive?: boolean; discardMinutes?: number | null },
+        ): Promise<Group> => {
+          const st = await stateOf(targetSpaceId);
+          const key = name.trim();
+          const hit = st.byName.get(key);
+          if (hit) return hit;
+          const g: Group = {
+            ...this.makeGroup(targetSpaceId, 'normal', name, keyAfter(st.lastOrder), style.color),
+            ...(style.icon !== undefined ? { icon: style.icon } : {}),
+            ...(style.keepAlive !== undefined ? { keepAlive: style.keepAlive } : {}),
+            ...(style.discardMinutes !== undefined ? { discardMinutes: style.discardMinutes } : {}),
+          };
+          await this.db.groups.add(g);
+          st.byName.set(key, g);
+          st.lastOrder = g.order;
+          createdGroups++;
+          return g;
+        };
+
+        /** 把条目追加到目标分组现有条目之后；条目其他字段（打开状态、order 之外的字段）保持不变 */
+        const lastByGroup = new Map<string, string | null>();
+        const appendTo = async (group: Group, entries: Entry[]) => {
+          if (!entries.length) return;
+          if (!lastByGroup.has(group.id)) lastByGroup.set(group.id, await this.lastEntryOrder(group.id));
+          let last = lastByGroup.get(group.id) ?? null;
+          const changes: { key: string; changes: Partial<Entry> }[] = [];
+          for (const e of entries) {
+            last = keyAfter(last);
+            changes.push({ key: e.id, changes: { spaceId: group.spaceId, groupId: group.id, order: last } });
+          }
+          lastByGroup.set(group.id, last);
+          await this.db.entries.bulkUpdate(changes);
+        };
+
+        const mainGroup = await ensureGroup(target.id, mainName, {
+          icon: mainIcon,
+          color: mainColor,
+          keepAlive: src.keepAlive,
+        });
+        if (innerMode === 'merge') {
+          // 全部条目进主分组，保持源 Space 里的显示顺序（sortGroups + sortEntries）
+          const merged = [...orderedSrcGroups.flatMap((g) => entriesOf(g.id)), ...dangling];
+          await appendTo(mainGroup, merged);
+        } else {
+          // 临时区 / 默认分组的条目进主分组
+          const mainEntries = [...orderedSrcGroups.filter((g) => g.kind !== 'normal').flatMap((g) => entriesOf(g.id)), ...dangling];
+          await appendTo(mainGroup, mainEntries);
+          // 每个源普通分组各自建成（或复用）一个分组；未在 split 里配置的按旧默认，目标跟主目标
+          for (const g of srcNormalGroups) {
+            const cfg = splitConfig.get(g.id);
+            const targetSpaceId = cfg?.target?.spaceId ?? target.id;
+            const name = (cfg?.name ?? '').trim() || `${src.name}-${g.name}`;
+            const icon = cfg?.icon === undefined ? g.icon : cfg.icon;
+            const color = (cfg?.color ?? '').trim() || g.color;
+            const ng = await ensureGroup(targetSpaceId, name, {
+              icon,
+              color,
+              keepAlive: g.keepAlive,
+              discardMinutes: g.discardMinutes,
+            });
+            await appendTo(ng, entriesOf(g.id));
+          }
+        }
+
+        // 条目已离开临时区：清掉对应的「链接新开」首次询问
+        if (srcEntries.length) {
+          const ids = new Set(srcEntries.map((e) => e.id));
+          const asks = (await this.db.asks.where('type').equals('linkOpenTarget').toArray()) as Extract<Ask, { type: 'linkOpenTarget' }>[];
+          const stale = asks.filter((a) => ids.has(a.entryId)).map((a) => a.id);
+          if (stale.length) await this.db.asks.bulkDelete(stale);
+        }
+
+        // 正在显示源 Space 的窗口切到主目标 Space；lastSpaceId 若为源则改主目标（其他 split 目标只接收分组和条目）
+        const views = await this.db.windows.where('spaceId').equals(spaceId).toArray();
+        for (const v of views) await this.db.windows.put({ windowId: v.windowId, spaceId: target.id });
+        if ((await getMeta<string | null>('lastSpaceId', null, this.db)) === spaceId) {
+          await setMeta('lastSpaceId', target.id, this.db);
+        }
+
+        // 删除源 Space 的分组与记录（条目已经全部移走）
+        await this.db.groups.where('spaceId').equals(spaceId).delete();
+        await this.db.spaces.delete(spaceId);
+
+        return {
+          targetSpaceId: target.id,
+          groupId: mainGroup.id,
+          targetSpaceName: target.name,
+          movedEntries: srcEntries.length,
+          createdGroups,
+        };
+      },
+    );
+
+    movedWindows.forEach((w) => this.requestOrderSync(w));
+    await this.log(
+      'info',
+      'space',
+      `Space「${src.name}」转为 Space「${result.targetSpaceName}」里的分组「${mainName}」` +
+        (innerMode === 'split' ? '（原分组分别保留）' : '（原分组合并）'),
+      {
+        spaceId,
+        targetSpaceId: result.targetSpaceId,
+        groupId: result.groupId,
+        movedEntries: result.movedEntries,
+        createdGroups: result.createdGroups,
+        innerGroups: innerMode,
+      },
+    );
+    return result;
   }
 
   async reorderSpace(spaceId: string, beforeSpaceId: string | null) {
@@ -1236,6 +1854,35 @@ export class Engine {
       }
     }
     await this.db.asks.bulkDelete(asks.map((a) => a.id));
+  }
+
+  /**
+   * 回答「重启后是否恢复上次还开着的标签」的首次询问：
+   * 清掉询问与待恢复快照；choice='restore' 时恢复当前仍存在且仍未打开的待恢复条目
+   * （优先按旧窗口映射到仍存在的窗口，否则落到 windowId）。
+   * opts.activate=false：恢复的标签全部非激活（加载后休眠），供固定标签页模式使用，避免把用户带离界面标签。
+   */
+  async resolveStartupRestore(
+    choice: 'restore' | 'none',
+    windowId: number,
+    opts: { activate?: boolean } = {},
+  ): Promise<{ restored: number }> {
+    const snapshot = await this.readPendingStartupRestore();
+    await this.clearStartupRestoreState();
+    if (choice !== 'restore') {
+      await this.log('info', 'restore', '按选择不恢复上次打开的标签');
+      return { restored: 0 };
+    }
+    const activate = opts.activate ?? true;
+    const restored = snapshot ? await this.restoreStartupSnapshot(snapshot, windowId, { activate }) : 0;
+    await this.log('info', 'restore', `恢复上次打开的标签：${restored} 个`, { restored, windowId, activate });
+    return { restored };
+  }
+
+  /** 关闭「重启后是否恢复」的首次询问（用户取消，不保存设置）：清掉待恢复快照与询问 */
+  async dismissStartupRestore(): Promise<void> {
+    await this.clearStartupRestoreState();
+    await this.log('info', 'restore', '已关闭首次询问：本次不恢复上次打开的标签');
   }
 
   // ---- 重复检测 ----
@@ -1344,12 +1991,14 @@ export class Engine {
     });
     if (mode === 'replace') {
       const open = await this.db.entries.where('tabId').notEqual(NO_TAB).toArray();
-      await this.db.transaction('rw', [this.db.spaces, this.db.groups, this.db.entries, this.db.windows, this.db.asks], async () => {
+      await this.db.transaction('rw', [this.db.spaces, this.db.groups, this.db.entries, this.db.windows, this.db.asks, this.db.meta], async () => {
         await this.db.spaces.clear();
         await this.db.groups.clear();
         await this.db.entries.clear();
         await this.db.windows.clear();
         await this.db.asks.clear();
+        // 待恢复快照属于被替换掉的旧数据，一并清掉
+        await this.db.meta.delete(PENDING_STARTUP_RESTORE_KEY);
         await this.db.spaces.bulkAdd(data.spaces);
         await this.db.groups.bulkAdd(data.groups);
         await this.db.entries.bulkAdd(data.entries.map(strip));
