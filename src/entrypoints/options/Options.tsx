@@ -67,7 +67,7 @@ function Section({ id, desc, children }: { id: SectionId; desc?: ReactNode; chil
 }
 
 /** 左侧目录：当前看到的分区高亮（高亮块是共享元素，滚动时滑动）；滚动时吸顶，窄窗口收成图标栏 */
-function Toc({ active }: { active: SectionId }) {
+function Toc({ active, onSelect }: { active: SectionId; onSelect: (id: SectionId) => void }) {
   return (
     <nav className="sticky top-8 flex w-10 shrink-0 flex-col gap-0.5 self-start md:w-44" data-enter>
       {SECTIONS.map(({ id, icon: Icon }) => {
@@ -81,6 +81,7 @@ function Toc({ active }: { active: SectionId }) {
             data-tip={label}
             onClick={(e) => {
               e.preventDefault();
+              onSelect(id);
               document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
             }}
             className={cn(
@@ -101,22 +102,64 @@ function Toc({ active }: { active: SectionId }) {
 /** ready：分区渲染出来之后才能观察（设置读取完之前页面是空的） */
 function useScrollSpy(ready: boolean) {
   const [active, setActive] = useState<SectionId>('appearance');
+  /** 点击目录后先固定点击项，平滑滚动期间不让滚动侦测改掉它 */
+  const pinned = useRef(false);
+  const unlock = useRef(0);
+
+  const select = (id: SectionId) => {
+    setActive(id);
+    pinned.current = true;
+    window.clearTimeout(unlock.current);
+    unlock.current = window.setTimeout(() => {
+      pinned.current = false;
+    }, 250);
+  };
+
   useEffect(() => {
     if (!ready) return;
-    const io = new IntersectionObserver(
-      (list) => {
-        const top = list.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
-        if (top) setActive(top.target.id as SectionId);
-      },
-      { rootMargin: '-10% 0px -70% 0px' },
-    );
-    for (const s of SECTIONS) {
-      const el = document.getElementById(s.id);
-      if (el) io.observe(el);
-    }
-    return () => io.disconnect();
+    let raf = 0;
+    const compute = () => {
+      raf = 0;
+      if (pinned.current) return;
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      // 最后几个分区滚不到视口上方，滚到底时高亮最后一项
+      if (max > 0 && window.scrollY >= max - 2) return setActive(SECTIONS[SECTIONS.length - 1].id);
+      const line = window.innerHeight * 0.25;
+      let current: SectionId = SECTIONS[0].id;
+      for (const { id } of SECTIONS) {
+        const el = document.getElementById(id);
+        if (!el) continue;
+        if (el.getBoundingClientRect().top <= line) current = id;
+        else break;
+      }
+      setActive(current);
+    };
+    const onScroll = () => {
+      if (pinned.current) {
+        // 平滑滚动期间每次滚动都推迟解锁，停下后才允许滚动侦测接管
+        window.clearTimeout(unlock.current);
+        unlock.current = window.setTimeout(() => {
+          pinned.current = false;
+        }, 150);
+        return;
+      }
+      if (!raf) raf = requestAnimationFrame(compute);
+    };
+    const onResize = () => {
+      if (!raf) raf = requestAnimationFrame(compute);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onResize);
+    compute();
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onResize);
+      window.clearTimeout(unlock.current);
+      if (raf) cancelAnimationFrame(raf);
+    };
   }, [ready]);
-  return active;
+
+  return { active, select };
 }
 
 export function Options() {
@@ -130,7 +173,7 @@ export function Options() {
   const spaces = useLiveQuery(() => db.spaces.toArray(), []) ?? [];
   const pinnedSpaces = sortSpaces(spaces, s?.spaceSort ?? 'custom');
   const scope = useRef<HTMLDivElement>(null);
-  const active = useScrollSpy(!!s);
+  const { active, select } = useScrollSpy(!!s);
   usePageEntrance(scope, [!!s]);
   useEffect(() => {
     document.title = t.options.title;
@@ -243,7 +286,7 @@ export function Options() {
   return (
     <div ref={scope} className="min-h-screen bg-surface/60 px-4 py-8">
       <div className="mx-auto flex max-w-4xl gap-4 md:gap-8">
-        <Toc active={active} />
+        <Toc active={active} onSelect={select} />
         <div className="flex min-w-0 flex-1 flex-col gap-5">
           <header data-enter className="flex items-center gap-3">
             <img src="/icon/48.png" alt="" className="size-9 rounded-xl shadow-soft" />

@@ -85,3 +85,4 @@ Chrome MV3 侧边栏插件，接管标签管理：条目是真身，Chrome 标�
 - OneTab 导出的 HTML 里，嵌套分组的链接也在父记录的 DOM 里；解析时要用 `a.closest('.tabGroup')` 判断链接归哪个分组，否则父记录会多算子分组的链接。侧边栏的「全部」、回收站是空记录，跳过。
 - `usePageEntrance` 的页面（设置页、日志页）在设置读完前会先返回 `null`，此时 `useGSAP` 的 `scope.current` 还是空的；在动画回调里先用 `if (!scope.current) return` 拦住，否则 `gsap.utils.toArray()` 走 scope selector 会在控制台报 `Invalid scope`。`e2e/i18n.mjs` 会检查设置页没有控制台警告或报错。
 - 可滚动的整页（`renderPage(..., { scroll: true })`）只能把 `html` 设成 `overflow: auto`、`body` 设成 `visible`。把 `body` 也设成 `auto` 会让它变成不滚动的滚动容器，页面里 `position: sticky` 的元素（设置页左侧目录）就不会吸顶。`e2e/features.mjs` 第 6 段会滚动设置页验证目录吸顶，并检查窄窗口下目录仍显示。
+- 设置页目录的滚动侦测按分区顶部位置计算，不要用只观察视口上方窄条的 IntersectionObserver：最后几个分区（快捷入口 / 调试 / 导入导出）滚不到视口上方，滚到底时会高亮错的分区。滚到底要强制高亮最后一项；点击目录项要先 `setActive` 并短暂锁定（平滑滚动停下来后解锁），否则点击「调试」「导入 / 导出」后又被滚动侦测改回上一个分区。`e2e/features.mjs` 第 6 段覆盖这些情况。
