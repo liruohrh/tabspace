@@ -17,12 +17,12 @@ type Choice = { value: string; label: string; desc: string };
 type Req =
   | { kind: 'choice'; title: string; note?: string; options: Choice[]; resolve: (v: string | null) => void }
   | { kind: 'form'; title: string; fields: Field[]; resolve: (v: Record<string, string> | null) => void }
-  | { kind: 'confirm'; title: string; danger?: boolean; resolve: (v: boolean) => void };
+  | { kind: 'confirm'; title: string; danger?: boolean; note?: string; resolve: (v: boolean) => void };
 
 export interface Dialogs {
   choose(title: string, options: Choice[], note?: string): Promise<string | null>;
   form(title: string, fields: Field[]): Promise<Record<string, string> | null>;
-  confirm(title: string, danger?: boolean): Promise<boolean>;
+  confirm(title: string, danger?: boolean, note?: string): Promise<boolean>;
 }
 
 const Ctx = createContext<Dialogs | null>(null);
@@ -46,7 +46,7 @@ export function DialogHost({ children }: { children: ReactNode }) {
           setValues(Object.fromEntries(fields.map((f) => [f.key, f.initial ?? ''])));
           open({ kind: 'form', title, fields, resolve });
         }),
-      confirm: (title, danger) => new Promise((resolve) => open({ kind: 'confirm', title, danger, resolve })),
+      confirm: (title, danger, note) => new Promise((resolve) => open({ kind: 'confirm', title, danger, note, resolve })),
     };
   }, []);
 
@@ -67,6 +67,7 @@ export function DialogHost({ children }: { children: ReactNode }) {
           <DialogHeader>
             <DialogTitle className="leading-snug">{r?.title}</DialogTitle>
           </DialogHeader>
+          {r?.kind === 'confirm' && r.note && <DialogDescription className="text-xs leading-relaxed">{r.note}</DialogDescription>}
           {r?.kind === 'choice' && (
             <div className="flex flex-col gap-2">
               {r.options.map((o, i) => (

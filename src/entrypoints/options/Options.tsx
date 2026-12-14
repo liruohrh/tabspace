@@ -255,7 +255,7 @@ export function Options() {
             <SettingRow label={t.startupRestoreSetting} hint={t.startupRestoreSettingHint}>
               <ChoiceSelect value={s.startupRestore} options={askOpts('startupRestore') as [Settings['startupRestore'] & string, string][]} onChange={(v) => set({ startupRestore: v })} />
             </SettingRow>
-            <SettingRow label="切换 Space 时" hint="关闭：标签栏只留当前 Space，切回时恢复；保持：只切换侧边栏。">
+            <SettingRow label="切换 Space 时" hint="关闭：标签栏只留当前 Space，切回时恢复并切到目标 Space 的标签；保持：只切换侧边栏，当前标签不变。">
               <ChoiceSelect value={s.spaceSwitchMode} options={askOpts('spaceSwitchMode') as [Settings['spaceSwitchMode'] & string, string][]} onChange={(v) => set({ spaceSwitchMode: v })} />
             </SettingRow>
             <SettingRow label="从分组页面点链接新开的标签">

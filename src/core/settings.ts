@@ -10,7 +10,7 @@ export const SORT_MODES = ['custom', 'name', 'recent'] as const;
 
 export interface Settings {
   // ---- 首次询问型（无默认值）----
-  /** Space 切换：close = 关闭本窗口内旧 Space 的标签，切回时恢复；keep = 只切换视图 */
+  /** Space 切换：close = 关闭本窗口内旧 Space 的标签，切回时恢复并激活目标 Space 的标签；keep = 只切换侧边栏视图，不关闭、不激活标签 */
   spaceSwitchMode?: 'close' | 'keep';
   /** 链接新开的标签：temp = 进临时区（留下时归入来源分组）；opener = 直接进来源分组 */
   linkOpenTarget?: 'temp' | 'opener';

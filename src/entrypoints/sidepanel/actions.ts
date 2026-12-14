@@ -2,9 +2,11 @@ import { useCallback } from 'react';
 import { toast } from 'sonner';
 import type { Dialogs } from '@/components/app/dialogs';
 import { pickColor, pickIcon } from '@/core/autoStyle';
+import { db, getMeta } from '@/core/db';
 import { call } from '@/core/messages';
 import type { Entry, Group, Space } from '@/core/model';
 import type { Settings } from '@/core/settings';
+import type { UndoPatch } from '@/core/undo';
 import { t } from '@/i18n/zh';
 import { iconOf } from '@/components/app/space-icon';
 import { pulseSpace } from '@/components/motion/pulse';
@@ -31,6 +33,21 @@ export async function guard(fn: () => Promise<unknown>) {
     toast.error(String((e as Error).message ?? e));
   }
 }
+
+/** 和 guard 一样，但返回是否成功（用于需要等操作成功后再清选择 / 弹撤销的流程） */
+async function runGuarded(fn: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await fn();
+    return true;
+  } catch (e) {
+    toast.error(String((e as Error).message ?? e));
+    return false;
+  }
+}
+
+const snapshotEntries = async (ids: string[]) => (await db.entries.bulkGet(ids)).filter((e): e is Entry => !!e);
+const groupNameOf = (g: Pick<Group, 'kind' | 'name'>) => (g.kind === 'temp' ? t.temp : g.kind === 'default' ? t.default : g.name);
+const currentViewSpace = async (windowId: number | null) => (windowId === null ? undefined : (await db.windows.get(windowId))?.spaceId);
 
 interface Deps {
   settings: Settings | null;
@@ -84,11 +101,104 @@ export function usePanelActions({ settings, windowId, data, dialogs, openEditor,
     [removeWithUndo],
   );
 
-  const moveEntries = useCallback((ids: string[], groupId: string, before: string | null) => void guard(() => call('moveEntries', ids, groupId, before)), []);
-  const moveToSpace = useCallback((ids: string[], sid: string) => {
-    pulseSpace(sid);
-    void guard(() => call('moveEntriesToSpace', ids, sid));
-  }, []);
+  /**
+   * 可撤销提示：action「撤销」写回操作前快照；跨 Space 操作还可带一个「前往」。
+   * 如果拖拽悬停时切到了目标 Space，撤销时当前仍停在目标 Space，就切回源 Space，避免条目看起来“消失”。
+   */
+  const undoableToast = useCallback(
+    (text: string, patch: UndoPatch, opts: { fromSpaceId?: string; toSpaceId?: string; go?: boolean } = {}) => {
+      const { fromSpaceId, toSpaceId } = opts;
+      const undo = () =>
+        void guard(async () => {
+          await call('applyUndo', patch);
+          if (windowId === null || !fromSpaceId || !toSpaceId || fromSpaceId === toSpaceId) return;
+          const v = await db.windows.get(windowId);
+          if (v?.spaceId === toSpaceId) await call('switchSpace', windowId, fromSpaceId, { activate: !TAB_MODE });
+        });
+      const go = opts.go && toSpaceId ? { label: t.goThere, onClick: () => void switchSpace(toSpaceId) } : undefined;
+      toast(text, { action: { label: t.undo, onClick: undo }, ...(go ? { cancel: go } : {}) });
+    },
+    [windowId, switchSpace],
+  );
+
+  /** 拖拽悬停切换过 Space 后取消操作：切回源 Space */
+  const revertView = useCallback(
+    async (sourceSpaceId: string) => {
+      if (windowId === null) return;
+      const v = await db.windows.get(windowId);
+      if (v && v.spaceId !== sourceSpaceId) {
+        await guard(() => call('switchSpace', windowId, sourceSpaceId, { activate: !TAB_MODE }));
+      }
+    },
+    [windowId],
+  );
+
+  /**
+   * 条目拖到分组：同 Space 直接移动（不提示）；跨 Space 先确认，取消时切回源 Space。
+   * 成功后给可撤销提示；跨 Space 且当前视图不在目标 Space 时带「前往」。
+   */
+  const moveEntries = useCallback(
+    async (ids: string[], groupId: string, before: string | null): Promise<boolean> => {
+      if (!ids.length) return false;
+      const target = await db.groups.get(groupId);
+      if (!target) return false;
+      const items = await snapshotEntries(ids);
+      if (!items.length) return false;
+      const targetSpace = spaces.find((s) => s.id === target.spaceId);
+      const sourceSpaceId = items[0].spaceId;
+      const cross = items.some((e) => e.spaceId !== target.spaceId);
+      const sameGroup = items.every((e) => e.groupId === target.id);
+      if (cross) {
+        const sourceSpace = spaces.find((s) => s.id === sourceSpaceId);
+        const ok = await dialogs.confirm(
+          t.confirmMoveEntriesTitle(items.length, targetSpace?.name ?? ''),
+          false,
+          t.confirmMoveEntriesNote(sourceSpace?.name ?? '', targetSpace?.name ?? '', groupNameOf(target)),
+        );
+        if (!ok) {
+          await revertView(sourceSpaceId);
+          return false;
+        }
+      }
+      if (!(await runGuarded(() => call('moveEntries', ids, groupId, before)))) return false;
+      const view = await currentViewSpace(windowId);
+      const text = cross ? t.movedTo(targetSpace?.name ?? '') : sameGroup ? t.entryOrderChanged : t.movedToGroup(groupNameOf(target));
+      undoableToast(text, { entries: items }, {
+        fromSpaceId: sourceSpaceId,
+        toSpaceId: target.spaceId,
+        go: cross && view !== target.spaceId,
+      });
+      return true;
+    },
+    [dialogs, spaces, windowId, revertView, undoableToast],
+  );
+
+  /** 条目拖到 Space 图标：同 Space 不处理；跨 Space 先确认；成功后给撤销 / 前往 */
+  const moveToSpace = useCallback(
+    async (ids: string[], sid: string): Promise<boolean> => {
+      if (!ids.length) return false;
+      const targetSpace = spaces.find((s) => s.id === sid);
+      const items = await snapshotEntries(ids);
+      if (!items.length || !targetSpace) return false;
+      const sourceSpaceId = items[0].spaceId;
+      if (items.every((e) => e.spaceId === sid)) return false;
+      const ok = await dialogs.confirm(
+        t.confirmMoveEntriesToSpaceTitle(items.length, targetSpace.name),
+        false,
+        t.confirmMoveEntriesToSpaceNote(targetSpace.name),
+      );
+      if (!ok) {
+        await revertView(sourceSpaceId);
+        return false;
+      }
+      if (!(await runGuarded(() => call('moveEntriesToSpace', ids, sid)))) return false;
+      pulseSpace(sid);
+      const view = await currentViewSpace(windowId);
+      undoableToast(t.movedTo(targetSpace.name), { entries: items }, { fromSpaceId: sourceSpaceId, toSpaceId: sid, go: view !== sid });
+      return true;
+    },
+    [dialogs, spaces, windowId, revertView, undoableToast],
+  );
 
   /** 新建 / 编辑 Space（名称、图标、颜色） */
   const editSpace = useCallback(
@@ -156,6 +266,8 @@ export function usePanelActions({ settings, windowId, data, dialogs, openEditor,
       const g = d.group;
       const name = d.name.trim();
       const moved = !!g && g.kind === 'normal' && d.targetSpaceId !== g.spaceId;
+      const oldGroup = g ? await db.groups.get(g.id) ?? null : null;
+      const oldEntries = g ? await db.entries.where('groupId').equals(g.id).toArray() : [];
       try {
         if (g) {
           // 固定分组的 name 会被引擎忽略
@@ -168,21 +280,30 @@ export function usePanelActions({ settings, windowId, data, dialogs, openEditor,
         toast.error(String((x as Error).message ?? x));
         return false;
       }
-      if (moved && d.targetSpaceId !== spaceId) {
+      if (moved && g && oldGroup) {
         const target = spaces.find((s) => s.id === d.targetSpaceId);
-        toast.success(t.groupMovedTo(target?.name ?? ''), {
-          action: { label: t.goThere, onClick: () => void switchSpace(d.targetSpaceId) },
+        undoableToast(t.groupMovedTo(target?.name ?? ''), { groups: [oldGroup], entries: oldEntries }, {
+          fromSpaceId: g.spaceId,
+          toSpaceId: d.targetSpaceId,
+          go: d.targetSpaceId !== spaceId,
         });
       }
       return true;
     },
-    [spaceId, spaces, switchSpace],
+    [spaceId, spaces, undoableToast],
   );
 
-  /** Space 转分组对话框保存：主分组/拆分分组各自的名字、图标、颜色和 Space 一起提交 */
+  /** Space 转分组对话框保存：成功后给撤销（和跨 Space 时的「前往」）；撤销会删掉这次新建的分组 / Space 并恢复源 Space */
   const saveConvert = useCallback(
     async (d: ConvertSaveInput): Promise<boolean> => {
       try {
+        const sourceSpace = await db.spaces.get(d.spaceId);
+        const sourceGroups = await db.groups.where('spaceId').equals(d.spaceId).toArray();
+        const sourceEntries = await db.entries.where('spaceId').equals(d.spaceId).toArray();
+        const sourceViews = await db.windows.where('spaceId').equals(d.spaceId).toArray();
+        const beforeSpaceIds = new Set((await db.spaces.toArray()).map((s) => s.id));
+        const beforeGroupIds = new Set((await db.groups.toArray()).map((g) => g.id));
+        const prevLastSpace = await getMeta<string | null>('lastSpaceId', null, db);
         const res = await call('convertSpaceToGroup', d.spaceId, {
           target: d.targetSpaceId ? { spaceId: d.targetSpaceId } : { newSpaceName: d.newSpaceName },
           groupName: d.groupName,
@@ -200,63 +321,140 @@ export function usePanelActions({ settings, windowId, data, dialogs, openEditor,
                 }))
               : undefined,
         });
+        // 撤销快照：恢复源 Space / 源分组 / 源条目 / 视图，并删掉这次新建的分组和 Space
+        const createdGroups = (await db.groups.toArray()).filter((g) => !beforeGroupIds.has(g.id)).map((g) => g.id);
+        const createdSpaces = (await db.spaces.toArray()).filter((s) => !beforeSpaceIds.has(s.id)).map((s) => s.id);
+        const patch: UndoPatch = {
+          ...(sourceSpace ? { spaces: [sourceSpace] } : {}),
+          ...(sourceGroups.length ? { groups: sourceGroups } : {}),
+          ...(sourceEntries.length ? { entries: sourceEntries } : {}),
+          ...(sourceViews.length ? { windows: sourceViews } : {}),
+          ...(createdGroups.length ? { deleteGroups: createdGroups } : {}),
+          ...(createdSpaces.length ? { deleteSpaces: createdSpaces } : {}),
+          ...(prevLastSpace == null ? { deleteMeta: ['lastSpaceId'] } : { meta: { lastSpaceId: prevLastSpace } }),
+        };
         // 转换的是当前 Space 时，引擎会把本窗口视图切到目标 Space；目标已经是当前视图时也不用「前往」
         const needGo = d.spaceId !== spaceId && res.targetSpaceId !== spaceId;
-        toast.success(
-          t.convertDone(d.spaceName, res.targetSpaceName),
-          needGo ? { action: { label: t.goThere, onClick: () => void switchSpace(res.targetSpaceId) } } : undefined,
-        );
+        undoableToast(t.convertDone(d.spaceName, res.targetSpaceName), patch, needGo ? { toSpaceId: res.targetSpaceId, go: true } : {});
         return true;
       } catch (x) {
         toast.error(String((x as Error).message ?? x));
         return false;
       }
     },
-    [spaceId, switchSpace],
+    [spaceId, undoableToast],
   );
 
-  /** 移动选择器：移到某分组（有 groupId）或某 Space（旧「移到 Space」语义）；跨 Space 时提示并给「前往」 */
+  /** 移动选择器：移到某分组或某 Space；跨 Space 先确认，成功后给撤销 / 前往 */
   const moveFromPicker = useCallback(
-    (ids: string[], target: { spaceId: string; groupId?: string }) => {
+    async (ids: string[], target: { spaceId: string; groupId?: string }): Promise<boolean> => {
+      if (!ids.length) return false;
       const targetSpace = spaces.find((s) => s.id === target.spaceId);
-      void guard(async () => {
-        if (target.groupId) await call('moveEntries', ids, target.groupId, null);
-        else {
-          pulseSpace(target.spaceId);
-          await call('moveEntriesToSpace', ids, target.spaceId);
-        }
-        if (target.spaceId !== spaceId) {
-          pulseSpace(target.spaceId);
-          toast.success(t.movedTo(targetSpace?.name ?? ''), {
-            action: { label: t.goThere, onClick: () => void switchSpace(target.spaceId) },
-          });
-        }
+      const items = await snapshotEntries(ids);
+      if (!items.length || !targetSpace) return false;
+      const sourceSpaceId = items[0].spaceId;
+      const sourceSpace = spaces.find((s) => s.id === sourceSpaceId);
+      let targetGroup: Group | null = null;
+      if (target.groupId) {
+        targetGroup = (await db.groups.get(target.groupId)) ?? null;
+        if (!targetGroup) return false;
+      }
+      const targetSpaceId = targetGroup?.spaceId ?? target.spaceId;
+      const cross = items.some((e) => e.spaceId !== targetSpaceId);
+      const sameGroup = !!targetGroup && items.every((e) => e.groupId === targetGroup!.id);
+      if (cross) {
+        const ok = targetGroup
+          ? await dialogs.confirm(
+              t.confirmMoveEntriesTitle(items.length, targetSpace.name),
+              false,
+              t.confirmMoveEntriesNote(sourceSpace?.name ?? '', targetSpace.name, groupNameOf(targetGroup)),
+            )
+          : await dialogs.confirm(
+              t.confirmMoveEntriesToSpaceTitle(items.length, targetSpace.name),
+              false,
+              t.confirmMoveEntriesToSpaceNote(targetSpace.name),
+            );
+        if (!ok) return false;
+      }
+      const moved = await runGuarded(async () => {
+        if (targetGroup) await call('moveEntries', ids, targetGroup.id, null);
+        else await call('moveEntriesToSpace', ids, target.spaceId);
       });
+      if (!moved) return false;
+      if (cross) pulseSpace(targetSpaceId);
+      const view = await currentViewSpace(windowId);
+      const text = cross
+        ? t.movedTo(targetSpace.name)
+        : sameGroup
+          ? t.entryOrderChanged
+          : targetGroup
+            ? t.movedToGroup(groupNameOf(targetGroup))
+            : t.movedTo(targetSpace.name);
+      undoableToast(text, { entries: items }, { fromSpaceId: sourceSpaceId, toSpaceId: targetSpaceId, go: cross && view !== targetSpaceId });
+      return true;
     },
-    [spaceId, spaces, switchSpace],
+    [dialogs, spaces, windowId, undoableToast],
   );
 
-  /** 拖分组到 Space 图标：把整个分组移到目标 Space（独立分组）；跨 Space 时提示并给「前往」 */
+  /** 拖分组到 Space 图标：跨 Space 先确认，成功后给撤销 / 前往 */
   const moveGroupToSpace = useCallback(
-    (groupId: string, targetSpaceId: string) => {
+    async (groupId: string, targetSpaceId: string): Promise<boolean> => {
+      const group = await db.groups.get(groupId);
       const target = spaces.find((s) => s.id === targetSpaceId);
-      void guard(async () => {
-        await call('moveGroup', groupId, targetSpaceId);
-        if (targetSpaceId !== spaceId) {
-          pulseSpace(targetSpaceId);
-          toast.success(t.groupMovedTo(target?.name ?? ''), {
-            action: { label: t.goThere, onClick: () => void switchSpace(targetSpaceId) },
-          });
-        }
+      if (!group || !target || group.spaceId === targetSpaceId) return false;
+      const entries = await db.entries.where('groupId').equals(groupId).toArray();
+      const sourceSpace = spaces.find((s) => s.id === group.spaceId);
+      const ok = await dialogs.confirm(
+        t.confirmMoveGroupTitle(groupNameOf(group), target.name),
+        false,
+        t.confirmMoveGroupNote(entries.length, groupNameOf(group), target.name),
+      );
+      if (!ok) {
+        await revertView(group.spaceId);
+        return false;
+      }
+      if (!(await runGuarded(() => call('moveGroup', groupId, targetSpaceId)))) return false;
+      pulseSpace(targetSpaceId);
+      const view = await currentViewSpace(windowId);
+      undoableToast(t.groupMovedTo(target.name), { groups: [group], entries }, {
+        fromSpaceId: group.spaceId,
+        toSpaceId: targetSpaceId,
+        go: view !== targetSpaceId,
       });
+      return true;
     },
-    [spaceId, spaces, switchSpace],
+    [dialogs, spaces, windowId, revertView, undoableToast],
   );
 
-  /** 拖分组到另一分组：合并进去 */
-  const mergeGroup = useCallback((sourceGroupId: string, targetGroupId: string) => {
-    void guard(() => call('mergeGroup', sourceGroupId, targetGroupId));
-  }, []);
+  /** 拖分组到另一分组：合并前先确认（会删除源分组）；成功后提供撤销 */
+  const mergeGroup = useCallback(
+    async (sourceGroupId: string, targetGroupId: string): Promise<boolean> => {
+      const source = await db.groups.get(sourceGroupId);
+      const target = await db.groups.get(targetGroupId);
+      if (!source || !target || source.id === target.id || source.kind !== 'normal') return false;
+      const entries = await db.entries.where('groupId').equals(sourceGroupId).toArray();
+      const targetSpace = spaces.find((s) => s.id === target.spaceId);
+      const targetLabel = groupNameOf(target) + (source.spaceId === target.spaceId ? '' : `（${targetSpace?.name ?? ''}）`);
+      const ok = await dialogs.confirm(
+        t.confirmMergeGroupTitle(source.name, targetLabel),
+        true,
+        t.confirmMergeGroupNote(entries.length, source.name, targetLabel),
+      );
+      if (!ok) {
+        await revertView(source.spaceId);
+        return false;
+      }
+      if (!(await runGuarded(() => call('mergeGroup', sourceGroupId, targetGroupId)))) return false;
+      const view = await currentViewSpace(windowId);
+      undoableToast(t.mergedGroupTo(source.name, targetLabel), { groups: [source], entries }, {
+        fromSpaceId: source.spaceId,
+        toSpaceId: target.spaceId,
+        go: source.spaceId !== target.spaceId && view !== target.spaceId,
+      });
+      return true;
+    },
+    [dialogs, spaces, windowId, revertView, undoableToast],
+  );
 
   /** 拖动悬停 Space 图标时切换视图：首次询问还没设置时跳过，避免拖拽中途弹窗 */
   const hoverSwitchSpace = useCallback(
@@ -291,17 +489,31 @@ export function usePanelActions({ settings, windowId, data, dialogs, openEditor,
           return guard(async () => undoToast(await call('clearTemp', g.spaceId)));
         case 'tempToDefault': {
           const def = rawGroups.find((x) => x.spaceId === g.spaceId && x.kind === 'default');
-          if (def) await guard(() => call('moveAllEntries', g.id, { groupId: def.id }));
+          if (!def) return;
+          const items = await db.entries.where('groupId').equals(g.id).toArray();
+          if (!(await runGuarded(() => call('moveAllEntries', g.id, { groupId: def.id })))) return;
+          if (items.length) undoableToast(t.movedToGroup(t.default), { entries: items });
           return;
         }
         case 'tempToNewGroup': {
           const r = await dialogs.form(t.tempToNewGroup, [{ key: 'name', label: t.newGroupName, maxLength: 60 }]);
-          if (r?.name.trim()) await guard(() => call('moveAllEntries', g.id, { newGroupName: r.name.trim() }));
+          const name = r?.name.trim();
+          if (!name) return;
+          const items = await db.entries.where('groupId').equals(g.id).toArray();
+          const beforeGroupIds = new Set((await db.groups.toArray()).map((x) => x.id));
+          if (!(await runGuarded(() => call('moveAllEntries', g.id, { newGroupName: name })))) return;
+          const created = (await db.groups.where('spaceId').equals(g.spaceId).toArray()).filter((x) => !beforeGroupIds.has(x.id)).map((x) => x.id);
+          if (items.length) {
+            undoableToast(t.movedToGroup(name), {
+              entries: items,
+              ...(created.length ? { deleteGroups: created } : {}),
+            });
+          }
           return;
         }
       }
     },
-    [windowId, dialogs, rawGroups, editGroup],
+    [windowId, dialogs, rawGroups, editGroup, undoableToast],
   );
 
   const deleteSpace = useCallback(

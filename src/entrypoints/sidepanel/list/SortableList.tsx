@@ -78,6 +78,9 @@ export const SortableEntryList = forwardRef<EntryListHandle, EntryListProps>(fun
     scrollToGroup(id) {
       scrollRef.current?.querySelector(`[data-row="g:${window.CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
     },
+    scrollToTop() {
+      if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    },
   }));
 
   const applyHint = useCallback((h: DropHint | null) => {
@@ -88,12 +91,11 @@ export const SortableEntryList = forwardRef<EntryListHandle, EntryListProps>(fun
   }, []);
 
   /**
-   * 分组拖到某一行时的意图：
-   * - 目标就是源分组 / 源组的条目：无操作；
-   * - 不同 Space、自动排序、目标不是普通分组、目标是条目行 / 空行：合并进目标分组；
-   * - 同 Space 且可排序、目标是普通分组标题行：中间 50% 合并，上下 25% 排序（键盘拖拽沿用原来的方向排序）。
-   * 注意用 dnd-kit 的 over.rect（不含让位平移的行布局位置）：拖到目标标题行的中间 50% 时 over 正好是它，
-   * 指针相对它自己的布局位置判断；用屏幕上被让位平移过的位置会让合并区落不到目标行上。
+   * 分组拖到某一行时的意图（合并 / 排序分开，避免抢同一个落点）：
+   * - 目标就是源分组：无操作；
+   * - 同 Space、可排序、目标是普通分组标题行：整行上下各 50% → 排到它前面 / 后面（不再在标题行上合并）；
+   * - 其余情况（拖到该组条目行 / 空行、默认分组、临时区、自动排序、跨 Space）：合并进目标分组（App 会先给确认）。
+   * 注意用 dnd-kit 的 over.rect（不含让位平移的行布局位置）判断指针在标题行上半还是下半。
    */
   const groupIntent = useCallback(
     (source: Group, oRow: Row, targetRect: RectLike | null, pointer: { x: number; y: number } | null, activeKey: string): DropHintPos | null => {
@@ -106,10 +108,7 @@ export const SortableEntryList = forwardRef<EntryListHandle, EntryListProps>(fun
       if (target.kind !== 'normal' || oRow.kind !== 'group') return 'merge';
       if (pointer) {
         if (!targetRect || targetRect.height <= 0) return 'merge';
-        const ratio = (pointer.y - targetRect.top) / targetRect.height;
-        if (ratio < 0.25) return 'before';
-        if (ratio > 0.75) return 'after';
-        return 'merge';
+        return pointer.y < targetRect.top + targetRect.height / 2 ? 'before' : 'after';
       }
       // 键盘拖拽没有指针坐标：保留原来按上下方向排序的行为（不做合并）
       const ai = keysRef.current.indexOf(activeKey);
@@ -202,29 +201,26 @@ export const SortableEntryList = forwardRef<EntryListHandle, EntryListProps>(fun
           return i < 0 ? null : list[i].id;
         };
         const ai = keys.indexOf(aKey);
-        if (ai < 0) {
-          // 悬停切换过 Space：active 行来自旧 Space，按指针在目标行上半 / 下半决定放到目标前 / 后
-          if (oRow.kind === 'entry') {
-            const rect = ev.over?.rect ?? null;
-            const upper = !pointer || !rect || pointer.y < rect.top + rect.height / 2;
-            pp.onDropEntries(ids, oRow.group.id, upper ? oRow.entry.id : nextIn(oRow.group.id, oRow.entry));
-          } else {
-            // 分组标题 / 空分组占位：追加到该分组
-            pp.onDropEntries(ids, oRow.group.id, null);
-          }
-          return;
-        }
-        const down = ai < oi; // 往下拖：放在目标之后；往上拖：放在目标之前（和让位动画一致）
+        const overRect = ev.over?.rect ?? null;
+        // 键盘拖拽没有指针：沿用旧的按拖动方向决定位置；鼠标 / 触屏用指针在目标行的上半 / 下半
+        const keyboard = !pointer || !overRect;
+        const down = ai >= 0 && ai < oi;
+        const upper = keyboard ? !down : pointer!.y < overRect!.top + overRect!.height / 2;
         if (oRow.kind === 'entry') {
-          const before = down ? nextIn(oRow.group.id, oRow.entry) : oRow.entry.id;
+          const before = upper ? oRow.entry.id : nextIn(oRow.group.id, oRow.entry);
           pp.onDropEntries(ids, oRow.group.id, before);
         } else if (oRow.kind === 'empty') {
           pp.onDropEntries(ids, oRow.group.id, null);
+        } else if (!keyboard) {
+          // 分组标题上半 → 放到该组最前；下半 → 放到该组最后（跨 Space 拖动路径也走这里）
+          pp.onDropEntries(ids, oRow.group.id, upper ? nextIn(oRow.group.id, null) : null);
+        } else if (ai < 0) {
+          pp.onDropEntries(ids, oRow.group.id, null);
         } else if (down) {
-          // 往下越过分组标题：放到这个分组最前面
+          // 键盘往下越过分组标题：放到这个分组最前面
           pp.onDropEntries(ids, oRow.group.id, nextIn(oRow.group.id, null));
         } else {
-          // 往上越过分组标题：放到上一个分组的末尾（没有上一个分组就放到这个分组最前面）
+          // 键盘往上越过分组标题：放到上一个分组的末尾（没有上一个分组就放到这个分组最前面）
           const prev = rows.slice(0, oi).reverse().find((r) => r.kind === 'group');
           if (prev?.kind === 'group') pp.onDropEntries(ids, prev.group.id, null);
           else pp.onDropEntries(ids, oRow.group.id, nextIn(oRow.group.id, null));

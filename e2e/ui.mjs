@@ -40,6 +40,16 @@ try {
   await panel.reload();
   await sleep(800);
 
+  /** 关掉残留的提示条（同 Space 移动/排序现在会弹带「撤销」的 toast，避免遮挡后续断言/截图） */
+  const clearToasts = async () => {
+    for (let i = 0; i < 6; i++) {
+      if (!(await panel.locator('[data-sonner-toast]').count())) return;
+      const btn = panel.locator('[data-sonner-toast] [data-close-button]').first();
+      if (await btn.count()) await btn.click({ timeout: 1500 }).catch(() => {});
+      await sleep(250);
+    }
+  };
+
   check(await panel.getByText('页面 alpha').isVisible(), '列表显示已打开的页面');
 
   // 后台可能正在弹「首次询问」（链接新开的标签放哪）：对话框是模态的，先关掉再操作列表
@@ -243,8 +253,9 @@ try {
     }),
   );
   check(alphaGroup === 'default', '拖拽（dnd-kit）跨分组：alpha 进入默认分组');
+  await clearToasts();
 
-  // 拖到顶部 Space 图标上 → 移到那个 Space
+  // 拖到顶部 Space 图标上 → 跨 Space 移动现在先弹确认
   {
     const src = await panel.getByText('页面 beta').boundingBox();
     const dst = await panel.locator('button[aria-label^="个人"]').boundingBox();
@@ -254,14 +265,20 @@ try {
     await panel.mouse.move(dst.x + dst.width / 2, dst.y + dst.height / 2, { steps: 15 });
     await sleep(150);
     await panel.mouse.up();
-    await sleep(600);
+    const dlg = panel.getByRole('dialog');
+    await dlg.waitFor({ state: 'visible', timeout: 4000 });
+    check((await dlg.getByRole('heading').innerText()).includes('把 1 个条目移到「个人」？'), '拖到其他 Space 图标先弹确认弹窗');
+    await dlg.getByRole('button', { name: '确定', exact: true }).click();
+    await dlg.waitFor({ state: 'hidden', timeout: 4000 });
+    await sleep(700);
     const sp = await panel.evaluate(() =>
       chrome.runtime.sendMessage({ kind: 'cmd', name: 'exportData', args: [] }).then((r) => {
         const e = r.value.entries.find((x) => x.title === '页面 beta');
         return r.value.spaces.find((s) => s.id === e.spaceId).name;
       }),
     );
-    check(sp === '个人', '拖拽（dnd-kit）到 Space 图标：beta 移到「个人」');
+    check(sp === '个人', '拖拽（dnd-kit）到 Space 图标：确认后 beta 移到「个人」');
+    await clearToasts();
   }
 
   // 虚拟滚动模式：原生拖放
@@ -274,6 +291,7 @@ try {
   await sleep(600);
   order = await titles();
   check(order.indexOf('页面 alpha') < order.indexOf('页面 gamma'), '虚拟滚动模式下原生拖拽排序生效：' + order.join(' / '));
+  await clearToasts();
   await panel.screenshot({ path: 'e2e/ui-final.png' });
 
   // Space 栏放不下时能滚动：鼠标只有竖直滚轮，也要能横向滚；滚动时不要顺手切换 Space
