@@ -2231,6 +2231,23 @@ try {
     await sleep(300);
     const narrowBox = await narrowToc.boundingBox();
     check(!!narrowBox && Math.abs(narrowBox.y - 32) < 2, `窄窗口滚动后目录仍吸顶（y=${narrowBox?.y}）`);
+
+    // 最后几个分区滚不到顶部，点击目录项也要高亮；滚到底时高亮最后一项
+    const currentToc = async () => (await narrowOpt.locator('nav a[aria-current="true"]').getAttribute('aria-label')) ?? '';
+    await narrowOpt.evaluate(() => window.scrollTo(0, 0));
+    await sleep(300);
+    await narrowOpt.locator('nav a[href="#debug"]').click();
+    await sleep(1000);
+    check((await currentToc()) === '调试', `点击「调试」后目录高亮它（${await currentToc()}）`);
+    await narrowOpt.locator('nav a[href="#data"]').click();
+    await sleep(400);
+    check((await currentToc()) === '导入 / 导出', `点击「导入 / 导出」后目录高亮它（${await currentToc()}）`);
+    await narrowOpt.evaluate(() => window.scrollTo(0, 0));
+    await sleep(300);
+    check((await currentToc()) === '外观', `滚回顶部后目录高亮当前分区（${await currentToc()}）`);
+    await narrowOpt.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await sleep(300);
+    check((await currentToc()) === '导入 / 导出', `滚到页面底部高亮最后一项（${await currentToc()}）`);
     await narrowOpt.close();
   }
 
