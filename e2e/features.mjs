@@ -278,6 +278,35 @@ try {
   };
   const moveEntryToGroup = async (entryId, groupId) => cmd('moveEntries', [entryId], groupId, null);
 
+  /** 按文字找提示条（sonner）：撤销是 action 按钮，跨 Space 的「前往」是 cancel 按钮 */
+  const toastWith = (text) => panel.locator('[data-sonner-toast]').filter({ hasText: text });
+  /** 等 DialogHost 的确认弹窗出现（标题 + note + 取消/确定） */
+  const confirmDialog = async () => {
+    const d = dialog();
+    await d.waitFor({ state: 'visible', timeout: 4000 });
+    return d;
+  };
+  const confirmDialogInfo = async (d) => ({
+    title: (await d.getByRole('heading').innerText()).trim(),
+    text: (await d.innerText()).replace(/\s+/g, ' ').trim(),
+  });
+  const clickConfirm = async (d, ok) => {
+    await d.getByRole('button', { name: ok ? '确定' : '取消', exact: true }).click();
+    await d.waitFor({ state: 'hidden', timeout: 4000 });
+    await sleep(420);
+  };
+  /** 列表滚动容器（取第一条条目行往上找 overflow-y:auto）；setTo='bottom' 时滚到底 */
+  const listScroll = (setTo) =>
+    panel.evaluate((set) => {
+      const row = [...document.querySelectorAll('div[title]')].find((el) => typeof el.className === 'string' && el.className.includes('group/e'));
+      if (!row) return null;
+      let sc = row.parentElement;
+      while (sc && !['auto', 'scroll'].includes(getComputedStyle(sc).overflowY)) sc = sc.parentElement;
+      if (!sc) return null;
+      if (set === 'bottom') sc.scrollTop = sc.scrollHeight;
+      return { scrollTop: Math.round(sc.scrollTop), clientHeight: sc.clientHeight, scrollHeight: sc.scrollHeight };
+    }, setTo);
+
   // ---------- 拖拽小工具 ----------
   const spaceBox = async (spaceId) => {
     const loc = panel.locator(`[data-testid="space-bar"] [data-space-id="${spaceId}"]`);
@@ -459,11 +488,11 @@ try {
   }
 
   // ======================================================================
-  // 5. Space 拖到 Space：中间 50% = 转为分组（预选目标）；左右边缘 = 排序；悬停切 Space
+  // 5. Space 拖到 Space：中间合并（打开转分组对话框）；左右边缘排序；悬停切 Space
   // ======================================================================
   section('5. Space 拖到 Space：中间合并 / 左右排序 / 悬停切 Space');
   {
-    // a) 工作 → 默认 中间：打开转分组对话框并预选「默认」
+    // a) 工作 → 默认 中间：打开转分组对话框并预选「默认」（对话框本身就是确认）
     {
       const src = await spaceBox(workId);
       const dst = await spaceBox(defaultSpace.id);
@@ -472,17 +501,18 @@ try {
       const drops = await dropAttrs('[data-space-drop]');
       check(drops.some((d) => d.row === defaultSpace.id && d.drop === 'merge'), '拖到 Space 中间 50% 时高亮 data-space-drop=merge');
       await nativeEnd();
-      check(await dialog().isVisible(), '松开后打开「将 Space 转为分组」对话框');
-      check((await dialog().getByRole('heading').innerText()).trim() === '将 Space 转为分组', '对话框标题正确');
+      await dialog().waitFor({ state: 'visible', timeout: 3000 });
+      check((await dialog().getByRole('heading').innerText()).trim() === '将 Space 转为分组', '松开后打开「将 Space 转为分组」对话框');
       const target = (await dialog().getByRole('combobox', { name: '目标 Space', exact: true }).innerText()).trim();
-      check(target.includes('默认'), `目标 Space 已预选为「默认」（${target.replace(/\\s+/g, ' ')}）`);
+      check(target.includes('默认'), `目标 Space 已预选为「默认」（${target.replace(/\s+/g, ' ')}）`);
       check((await dialog().innerText()).includes('工作'), '对话框里的源 Space 是「工作」');
       await panel.screenshot({ path: 'e2e/ui-space-convert-preset.png' });
       console.log('截图：e2e/ui-space-convert-preset.png');
       await panel.keyboard.press('Escape');
       await dialog().waitFor({ state: 'hidden', timeout: 3000 });
-      await sleep(300);
+      await sleep(350);
       check((await sortedSpaceNames()).join(',') === '默认,个人,工作', '取消后 Space 顺序不变');
+      check((await panel.locator('[data-sonner-toast]').count()) === 0, '取消转分组不弹提示');
     }
     // b) 个人 → 工作 中间：悬停 500ms 切到工作后再松开，仍打开对话框并预选工作
     {
@@ -497,16 +527,17 @@ try {
       await waitSpace('工作');
       check((await spaceHeader()) === '工作', '拖 Space 悬停中间区约 500ms 会打开目标 Space「工作」');
       await nativeEnd();
-      check(await dialog().isVisible(), '悬停切 Space 后松开仍打开转分组对话框');
+      await dialog().waitFor({ state: 'visible', timeout: 3000 });
       const target = (await dialog().getByRole('combobox', { name: '目标 Space', exact: true }).innerText()).trim();
-      check(target.includes('工作') && (await dialog().innerText()).includes('个人'), `预选目标是「工作」、源 Space 是「个人」（${target.replace(/\\s+/g, ' ')}）`);
+      check(target.includes('工作') && (await dialog().innerText()).includes('个人'), `预选目标是「工作」、源 Space 是「个人」（${target.replace(/\s+/g, ' ')}）`);
       await panel.keyboard.press('Escape');
       await dialog().waitFor({ state: 'hidden', timeout: 3000 });
-      await sleep(300);
+      await sleep(350);
       await cmd('switchSpace', normalWin, defaultSpace.id, { activate: false });
       await waitSpace('默认');
+      await sleep(350);
     }
-    // c) 工作 → 个人 左边缘：before 排序
+    // c) 工作 → 个人 左边缘：before 排序 + 撤销 toast
     {
       const src = await spaceBox(workId);
       const dst = await spaceBox(personalId);
@@ -517,10 +548,17 @@ try {
       await nativeEnd();
       const order = await sortedSpaceNames();
       check(order.join(',') === '默认,工作,个人', `拖到左边缘后 Space 排序：${order.join(' / ')}`);
+      const toast = toastWith('已调整 Space 顺序');
+      await toast.waitFor({ state: 'visible', timeout: 4000 });
+      check(await toast.getByRole('button', { name: '撤销', exact: true }).isVisible(), 'Space 排序后 toast「已调整 Space 顺序」带「撤销」');
+      await toast.getByRole('button', { name: '撤销', exact: true }).click();
+      await waitFor(async () => (await sortedSpaceNames()).join(',') === '默认,个人,工作', { label: '撤销后 Space 顺序恢复' });
+      check(true, '点「撤销」恢复 Space 顺序（左边缘排序）');
+      await sleep(350);
     }
-    // d) 工作 → 个人 右边缘：after 排序（恢复原顺序）
+    // d) 默认 → 个人 右边缘：after 排序 + 撤销 toast
     {
-      const src = await spaceBox(workId);
+      const src = await spaceBox(defaultSpace.id);
       const dst = await spaceBox(personalId);
       await nativeStart(src);
       await nativeTo(dst.x + dst.width - 3, dst.y + dst.height / 2, 14);
@@ -528,7 +566,14 @@ try {
       check(drops.some((d) => d.row === personalId && d.drop === 'after'), '拖到目标 Space 右边缘高亮 data-space-drop=after');
       await nativeEnd();
       const order = await sortedSpaceNames();
-      check(order.join(',') === '默认,个人,工作', `拖到右边缘后 Space 排序恢复：${order.join(' / ')}`);
+      check(order.join(',') === '个人,默认,工作', `拖到右边缘后 Space 排序：${order.join(' / ')}`);
+      const toast = toastWith('已调整 Space 顺序');
+      await toast.waitFor({ state: 'visible', timeout: 4000 });
+      await toast.getByRole('button', { name: '撤销', exact: true }).click();
+      await waitFor(async () => (await sortedSpaceNames()).join(',') === '默认,个人,工作', { label: '撤销后 Space 顺序恢复' });
+      check(true, '点「撤销」恢复 Space 顺序（右边缘排序）');
+      await waitFor(async () => (await panel.locator('[data-sonner-toast]').count()) === 0, { label: '撤销后提示条收起', timeout: 3000 });
+      check(true, '撤销后提示条收起');
     }
     // e) 拖自己忽略
     {
@@ -540,14 +585,15 @@ try {
       await nativeEnd();
       check(drops.length === 0 && !(await dialog().isVisible().catch(() => false)), '把 Space 拖到自己身上被忽略（不高亮、不弹对话框）');
       check((await sortedSpaceNames()).join(',') === '默认,个人,工作', '拖自己后 Space 顺序不变');
+      await sleep(300);
       check((await dropAttrs('[data-space-drop]')).length === 0, '拖拽结束后没有残留的 data-space-drop 高亮');
     }
   }
 
   // ======================================================================
-  // 1. 「移动…」MovePicker：结构 / 搜索 / 高亮 / 键盘 / 移到分组 & 移到 Space / 多选条
+  // 1. 「移动…」MovePicker：结构 / 搜索 / 高亮 / 键盘 / 跨 Space 确认 / 撤销 / 多选条
   // ======================================================================
-  section('1. MovePicker：结构、搜索过滤、hover 高亮、移到分组');
+  section('1. MovePicker：结构、搜索过滤、hover 高亮、跨 Space 确认与撤销');
   {
     await openEntryMenu('页面 alpha');
     await menu().getByText('移动…', { exact: true }).click();
@@ -628,27 +674,52 @@ try {
     await q.fill('');
     await sleep(300);
 
-    // 点分组行：alpha → 个人 / 项目（跨 Space：toast + 前往）
+    // 点分组行「项目」：跨 Space → 先弹确认；取消不改数据
+    const alphaBefore = await findEntry('/alpha');
     await picker().locator('[data-move-option][data-move-kind="group"]').filter({ hasText: '项目' }).click();
+    let dlg = await confirmDialog();
+    let info = await confirmDialogInfo(dlg);
+    check(info.title === '把 1 个条目移到「个人」？', `MovePicker 跨 Space 选分组后弹确认：${info.title}`);
+    check(info.text.includes('条目会离开「默认」，移到「个人」的「项目」分组。'), '确认弹窗说明从哪个 Space 到哪个分组');
+    await clickConfirm(dlg, false);
+    let alphaNow = await findEntry('/alpha');
+    check(
+      alphaNow.spaceId === defaultSpace.id && alphaNow.groupId === alphaBefore.groupId && (await panel.locator('[data-sonner-toast]').count()) === 0,
+      '取消跨 Space 移动：alpha 没动、不弹提示',
+    );
+    // 再选一次并确认 → 移动 + 撤销 toast（含「前往」）；点「撤销」恢复
+    await openEntryMenu('页面 alpha');
+    await menu().getByText('移动…', { exact: true }).click();
+    await picker().waitFor({ state: 'visible', timeout: 3000 });
+    await sleep(350);
+    await picker().locator('[data-move-option][data-move-kind="group"]').filter({ hasText: '项目' }).click();
+    dlg = await confirmDialog();
+    await clickConfirm(dlg, true);
     await waitFor(async () => {
       const e = await findEntry('/alpha');
-      return e && e.spaceId === personalId && e.groupId === projectId;
-    }, { label: 'alpha 移到「个人 / 项目」' });
-    check(true, '点分组行「项目」：alpha 移到「个人 / 项目」');
-    const moveToast = panel.locator('[data-sonner-toast]').filter({ hasText: '已移到「个人」' });
+      return e.spaceId === personalId && e.groupId === projectId;
+    }, { label: 'alpha 移到个人/项目' });
+    const moveToast = toastWith('已移到「个人」');
     await moveToast.waitFor({ state: 'visible', timeout: 4000 });
-    check(await moveToast.getByRole('button', { name: '前往' }).isVisible(), '跨 Space 移动后 toast「已移到「个人」」带「前往」');
-    await moveToast.getByRole('button', { name: '前往' }).click();
-    await waitSpace('个人');
-    await waitFor(async () => (await panel.getByText('页面 alpha', { exact: true }).count()) > 0, { label: '「个人」列表显示 alpha' });
-    check((await panel.getByText('页面 alpha', { exact: true }).isVisible()) && (await panel.getByText('项目', { exact: true }).count()) > 0, '点「前往」切到「个人」，列表里有「项目」分组和 alpha');
-    await clearToasts();
-    await cmd('switchSpace', normalWin, defaultSpace.id, { activate: false });
-    await waitSpace('默认');
-    await sleep(500);
+    check(
+      (await moveToast.getByRole('button', { name: '撤销', exact: true }).isVisible()) && (await moveToast.getByRole('button', { name: '前往', exact: true }).isVisible()),
+      '确认后 alpha 移到「个人 / 项目」，toast「已移到「个人」」带「撤销」和「前往」',
+    );
+    await moveToast.getByRole('button', { name: '撤销', exact: true }).click();
+    await waitFor(async () => {
+      const e = await findEntry('/alpha');
+      return e.spaceId === defaultSpace.id && e.groupId === alphaBefore.groupId;
+    }, { label: '撤销后 alpha 回到默认' });
+    await waitFor(async () => (await panel.locator('[data-sonner-toast]').count()) === 0, { label: '撤销后提示条收起', timeout: 3000 });
+    alphaNow = await findEntry('/alpha');
+    check(
+      alphaNow.groupId === alphaBefore.groupId && (await spaceHeader()) === '默认' && (await panel.locator('[data-sonner-toast]').count()) === 0,
+      '点「撤销」：alpha 回到「默认」原分组，视图不变（当前不在目标 Space）',
+    );
+    await sleep(300);
   }
 
-  section('1. MovePicker：点其他 Space 行 = 移到该 Space（进默认分组）');
+  section('1. MovePicker：点其他 Space 行 = 移到该 Space（确认 + 前往）');
   {
     await openEntryMenu('页面 beta');
     await menu().getByText('移动…', { exact: true }).click();
@@ -657,22 +728,39 @@ try {
     const workRow = picker().locator('[data-move-option][data-move-kind="space"]').filter({ hasText: '工作' });
     check(await workRow.isVisible(), '选择器里有「工作」行');
     await workRow.click();
+    const dlg = await confirmDialog();
+    const info = await confirmDialogInfo(dlg);
+    check(info.title === '把 1 个条目移到「工作」？', '点其他 Space 行也弹确认（移到该 Space）');
+    check(info.text.includes('临时条目会进入「工作」的临时区，其余条目进入它的默认分组。'), '确认弹窗说明移到 Space 的落点');
+    await clickConfirm(dlg, true);
     await waitFor(async () => {
       const e = await findEntry('/beta');
-      return e && e.spaceId === workId;
-    }, { label: 'beta 移到「工作」' });
+      return e.spaceId === workId;
+    }, { label: 'beta 移到工作' });
     const beta = await findEntry('/beta');
     const workDefault = await defaultGroupOf(workId);
-    check(beta.groupId === workDefault.id, '点其他 Space 行：beta 移到「工作」的默认分组');
-    const toast = panel.locator('[data-sonner-toast]').filter({ hasText: '已移到「工作」' });
+    check(beta.groupId === workDefault.id, '确认后 beta 移到「工作」的默认分组');
+    const toast = toastWith('已移到「工作」');
     await toast.waitFor({ state: 'visible', timeout: 4000 });
-    check(await toast.getByRole('button', { name: '前往' }).isVisible(), '移到其他 Space 后 toast「已移到「工作」」带「前往」');
-    check((await spaceHeader()) === '默认', '移动后当前视图仍是「默认」');
+    check(
+      (await toast.getByRole('button', { name: '撤销', exact: true }).isVisible()) && (await toast.getByRole('button', { name: '前往', exact: true }).isVisible()),
+      'toast「已移到「工作」」带「撤销」和「前往」',
+    );
+    await panel.mouse.move(5, 12);
+    await sleep(250);
+    await panel.screenshot({ path: 'e2e/ui-undo-toast.png' });
+    console.log('截图：e2e/ui-undo-toast.png');
+    await toast.getByRole('button', { name: '前往', exact: true }).click();
+    await waitSpace('工作');
+    await waitFor(async () => (await panel.getByText('页面 beta', { exact: true }).count()) > 0, { label: '「工作」列表显示 beta' });
+    check((await spaceHeader()) === '工作' && (await panel.getByText('页面 beta', { exact: true }).isVisible()), '点「前往」切到「工作」，列表里能看到 beta');
     await clearToasts();
-    await sleep(300);
+    await cmd('switchSpace', normalWin, defaultSpace.id, { activate: false });
+    await waitSpace('默认');
+    await sleep(450);
   }
 
-  section('1. MovePicker：键盘 ↑↓ Enter 移动；Esc 关闭');
+  section('1. MovePicker：键盘 ↑↓ Enter 同 Space 移动（无确认 + 撤销）；Esc 关闭');
   {
     await openEntryMenu('页面 zeta');
     await menu().getByText('移动…', { exact: true }).click();
@@ -686,10 +774,30 @@ try {
     const moved = await activeText();
     check(moved.includes('整理'), `按 ↓ 高亮下一项「整理」（${moved}）`);
     await q.press('Enter');
-    await waitFor(async () => (await findEntry('/zeta')).groupId === tidyId, { label: 'zeta 移到「整理」' });
-    check((await findEntry('/zeta')).groupId === tidyId, '按 Enter 把 zeta 移到「整理」分组');
-    check((await panel.locator('[data-sonner-toast]').filter({ hasText: '已移到' }).count()) === 0, '同 Space 内移到分组不弹跨 Space 提示');
+    await waitFor(async () => (await findEntry('/zeta')).groupId === tidyId, { label: 'zeta 移到整理' });
+    check((await dialog().count()) === 0, '同 Space 内 MovePicker 移动不弹确认弹窗');
+    const sameToast = toastWith('已移到「整理」分组');
+    await sameToast.waitFor({ state: 'visible', timeout: 4000 });
+    check(
+      (await sameToast.getByRole('button', { name: '撤销', exact: true }).isVisible()) && (await sameToast.getByRole('button', { name: '前往', exact: true }).count()) === 0,
+      '同 Space 移动 toast「已移到「整理」分组」带「撤销」、没有「前往」',
+    );
+    await sameToast.getByRole('button', { name: '撤销', exact: true }).click();
+    await waitFor(async () => (await findEntry('/zeta')).groupId === defaultGroup.id, { label: '撤销后 zeta 回到默认分组' });
+    check((await findEntry('/zeta')).groupId === defaultGroup.id && (await spaceHeader()) === '默认', '点「撤销」：zeta 回到「默认」分组');
     await sleep(300);
+    // 再移一次到「整理」（后面的分组编辑测试会把 整理 连同 gamma、zeta 一起移到个人）
+    await openEntryMenu('页面 zeta');
+    await menu().getByText('移动…', { exact: true }).click();
+    await picker().waitFor({ state: 'visible', timeout: 3000 });
+    await sleep(350);
+    const q2 = panel.getByLabel('搜索目标 Space 或分组');
+    await q2.press('ArrowDown');
+    await sleep(160);
+    await q2.press('Enter');
+    await waitFor(async () => (await findEntry('/zeta')).groupId === tidyId, { label: '再次把 zeta 移到整理' });
+    await clearToasts();
+    await sleep(250);
 
     // Esc 关闭不移动
     const deltaBefore = await findEntry('/delta');
@@ -702,12 +810,12 @@ try {
     await sleep(300);
     const deltaAfter = await findEntry('/delta');
     check(
-      (await picker().count()) === 0 && deltaAfter.spaceId === deltaBefore.spaceId && deltaAfter.groupId === deltaBefore.groupId,
-      '按 Esc 关闭 MovePicker 且不移动条目',
+      (await picker().count()) === 0 && deltaAfter.spaceId === deltaBefore.spaceId && deltaAfter.groupId === deltaBefore.groupId && (await dialog().count()) === 0,
+      '按 Esc 关闭 MovePicker 且不移动条目、不弹确认',
     );
   }
 
-  section('1. 多选条「移动…」：一次移动多个条目');
+  section('1. 多选条「移动…」：确认取消不清空选择、确认后才清空');
   {
     // eta、theta 还在 默认/默认 分组；Meta（⌘）点击多选（控件同时支持 Ctrl / Meta）
     await panel.getByText('页面 eta', { exact: true }).click({ modifiers: ['Meta'] });
@@ -716,23 +824,38 @@ try {
     await sleep(350);
     check(await panel.getByRole('button', { name: '移动…', exact: true }).isVisible(), '多选条出现「移动…」按钮');
     check(await panel.locator('div.bg-selection').first().isVisible(), '多选操作条显示');
+    const selectedCount = () => panel.locator('div[aria-selected="true"]').count();
     await panel.getByRole('button', { name: '移动…', exact: true }).click();
     await picker().waitFor({ state: 'visible', timeout: 3000 });
     await sleep(350);
     check(await picker().isVisible(), '多选条「移动…」也打开 MovePicker');
     await picker().locator('[data-move-option][data-move-kind="group"]').filter({ hasText: '项目' }).click();
+    let dlg = await confirmDialog();
+    let info = await confirmDialogInfo(dlg);
+    check(info.title === '把 2 个条目移到「个人」？', `多选跨 Space 移动确认标题带条目数：${info.title}`);
+    await clickConfirm(dlg, false);
+    check(
+      (await selectedCount()) === 2 && (await panel.getByRole('button', { name: '移动…', exact: true }).isVisible()) && (await findEntry('/eta')).spaceId === defaultSpace.id && (await findEntry('/theta')).spaceId === defaultSpace.id,
+      '确认取消：eta、theta 没动，选择保留（仍选中 2 项、操作条还在）',
+    );
+    await panel.getByRole('button', { name: '移动…', exact: true }).click();
+    await picker().waitFor({ state: 'visible', timeout: 3000 });
+    await sleep(350);
+    await picker().locator('[data-move-option][data-move-kind="group"]').filter({ hasText: '项目' }).click();
+    dlg = await confirmDialog();
+    await clickConfirm(dlg, true);
     await waitFor(async () => {
       const es = await entriesData();
       const eta = es.find((e) => e.url === `${base}/eta`);
       const theta = es.find((e) => e.url === `${base}/theta`);
       return eta?.spaceId === personalId && eta?.groupId === projectId && theta?.spaceId === personalId && theta?.groupId === projectId;
-    }, { label: 'eta、theta 一起移到「个人 / 项目」' });
-    check(true, '多选后点「移动… → 项目」：eta、theta 一起移到「个人 / 项目」');
-    const toast = panel.locator('[data-sonner-toast]').filter({ hasText: '已移到「个人」' });
+    }, { label: 'eta、theta 一起移到个人/项目' });
+    check(true, '确认后 eta、theta 一起移到「个人 / 项目」');
+    const toast = toastWith('已移到「个人」');
     await toast.waitFor({ state: 'visible', timeout: 4000 });
-    check(await toast.getByRole('button', { name: '前往' }).isVisible(), '多选跨 Space 移动后也有「已移到「个人」」+「前往」');
+    check(await toast.getByRole('button', { name: '前往', exact: true }).isVisible(), '多选跨 Space 移动 toast 带「前往」');
     await waitFor(async () => !(await panel.getByRole('button', { name: '移动…', exact: true }).isVisible().catch(() => false)), { label: '多选条收起' });
-    check(true, '移动后多选自动清空、操作条收起');
+    check((await selectedCount()) === 0, '确认成功后才清空选择、收起操作条');
     await clearToasts();
     await sleep(300);
   }
@@ -803,8 +926,10 @@ try {
   await checkFixedGroup('临时区', panel.locator('button:has(span.italic)').first());
   await checkFixedGroup('默认分组', panel.locator('button[aria-expanded]').filter({ hasText: '默认' }).first());
 
-  section('3. 编辑分组：悬停 ✎ 改名 / 改色并移到另一个 Space（条目跟着走）');
+  section('3. 编辑分组：悬停 ✎ 改名 / 改色并移到另一个 Space；toast 带撤销+前往，撤销恢复');
   {
+    const tidyBefore = (await groupsData()).find((g) => g.id === tidyId);
+    const gammaBefore = await findEntry('/gamma');
     const tidyBtn = panel.locator('button[aria-expanded]').filter({ hasText: '整理' }).first();
     await openMenuAt(tidyBtn);
     check(await menu().getByText('编辑分组…', { exact: true }).isVisible(), '普通分组右键菜单有「编辑分组…」');
@@ -828,24 +953,41 @@ try {
     await dlg.getByRole('button', { name: '确定' }).click();
     await dlg.waitFor({ state: 'hidden', timeout: 4000 });
 
-    const movedToast = panel.locator('[data-sonner-toast]').filter({ hasText: '分组已移到「个人」' });
+    const movedToast = toastWith('分组已移到「个人」');
     await movedToast.waitFor({ state: 'visible', timeout: 4000 });
-    check(await movedToast.getByRole('button', { name: '前往' }).isVisible(), '跨 Space 移动分组后提示「分组已移到「个人」」并带「前往」');
+    check(
+      (await movedToast.getByRole('button', { name: '撤销', exact: true }).isVisible()) && (await movedToast.getByRole('button', { name: '前往', exact: true }).isVisible()),
+      '分组编辑跨 Space 移动后的 toast 同时有「撤销」和「前往」',
+    );
     const gAfter = (await groupsData()).find((g) => g.id === tidyId);
     const gamma = await findEntry('/gamma');
     const zeta = await findEntry('/zeta');
     check(gAfter?.name === '读书笔记' && gAfter?.color === '#10b981', `分组改名、改色（${gAfter?.name} / ${gAfter?.color}）`);
     check(gAfter?.spaceId === personalId, '分组已移到「个人」');
     check(gamma?.spaceId === personalId && gamma?.groupId === tidyId && zeta?.spaceId === personalId && zeta?.groupId === tidyId, '组里的 gamma、zeta 都跟着换到「个人」，仍属于该分组');
-    await movedToast.getByRole('button', { name: '前往' }).click();
-    await waitSpace('个人');
-    await waitFor(async () => (await panel.getByText('读书笔记', { exact: true }).count()) > 0, { label: '「个人」列表显示「读书笔记」分组' });
-    check((await panel.getByText('读书笔记', { exact: true }).isVisible()) && (await panel.getByText('页面 zeta', { exact: true }).count()) > 0, '切到「个人」后能看到「读书笔记」分组和组里的条目');
-    await clearToasts();
-    await panel.locator('button[aria-label^="默认"]').click();
-    await waitSpace('默认');
-    await waitFor(async () => (await panel.getByText('整理', { exact: true }).count()) === 0, { label: '默认 Space 不再显示原分组' });
-    check(true, '默认 Space 的列表里已没有移走的「整理」');
+    // 撤销：分组恢复原名称/颜色/位置，条目回到原 Space
+    await movedToast.getByRole('button', { name: '撤销', exact: true }).click();
+    await waitFor(async () => {
+      const g = (await groupsData()).find((x) => x.id === tidyId);
+      return g?.spaceId === defaultSpace.id && g?.name === '整理';
+    }, { label: '撤销后分组回到默认' });
+    const gRestored = (await groupsData()).find((g) => g.id === tidyId);
+    const gammaAfter = await findEntry('/gamma');
+    const zetaAfter = await findEntry('/zeta');
+    check(
+      gRestored?.name === '整理' && gRestored?.color === tidyBefore.color && gRestored?.spaceId === defaultSpace.id,
+      `点「撤销」：分组恢复原名、原颜色和原 Space（${gRestored?.name} / ${gRestored?.color}）`,
+    );
+    check(
+      gammaAfter?.spaceId === defaultSpace.id && gammaAfter?.groupId === tidyId && gammaAfter?.order === gammaBefore.order && zetaAfter?.spaceId === defaultSpace.id && zetaAfter?.groupId === tidyId,
+      '点「撤销」：gamma、zeta 回到「默认 / 整理」，条目原顺序恢复',
+    );
+    await waitFor(async () => (await panel.getByText('整理', { exact: true }).count()) > 0, { label: '默认列表恢复「整理」分组' });
+    check(
+      (await spaceHeader()) === '默认' && (await panel.getByText('整理', { exact: true }).isVisible()) && (await panel.getByText('读书笔记', { exact: true }).count()) === 0,
+      '撤销后视图还在「默认」，列表里恢复「整理」、不再有「读书笔记」',
+    );
+    await sleep(350);
   }
 
   // ======================================================================
@@ -1055,9 +1197,12 @@ try {
     await dlg.getByRole('button', { name: '转换' }).click();
     await dlg.waitFor({ state: 'hidden', timeout: 6000 });
 
-    const mergeToast = panel.locator('[data-sonner-toast]').filter({ hasText: '已将「并入测试」转为「工作」里的分组' });
+    const mergeToast = toastWith('已将「并入测试」转为「工作」里的分组');
     await mergeToast.waitFor({ state: 'visible', timeout: 5000 });
-    check(await mergeToast.getByRole('button', { name: '前往' }).isVisible(), '非当前 Space 转换后提示带「前往」');
+    check(
+      (await mergeToast.getByRole('button', { name: '撤销', exact: true }).isVisible()) && (await mergeToast.getByRole('button', { name: '前往', exact: true }).isVisible()),
+      '非当前 Space 转换后 toast 带「撤销」和「前往」',
+    );
     const after = await data();
     check(!after.spaces.some((s) => s.name === '并入测试'), '源 Space「并入测试」已删除');
     const mergedGroup = after.groups.find((g) => g.spaceId === workId && g.name === '合并分组');
@@ -1179,18 +1324,42 @@ try {
     check(groupOfS('/s3') === gA?.id, '「甲」的条目进「个人 / 甲组改名」');
     check(groupOfS('/s4') === gB?.id, '「乙」的条目进「工作 / 乙组改名」');
     check(sEntries.every((e) => e.spaceId === workId || e.spaceId === personalId), '条目按各自目标 Space 落位');
-    await splitToast.getByRole('button', { name: '前往' }).click();
-    await waitSpace('工作');
-    await waitFor(async () => (await panel.getByText('分离测试', { exact: true }).count()) > 0 && (await panel.getByText('乙组改名', { exact: true }).count()) > 0, {
-      label: '「工作」列表出现分离后的分组',
-    });
     check(
-      (await panel.getByText('分离测试', { exact: true }).isVisible()) && (await panel.getByText('乙组改名', { exact: true }).isVisible()) && (await panel.getByText('甲组改名', { exact: true }).count()) === 0,
-      '「工作」列表里有「分离测试」「乙组改名」，没有放到「个人」的「甲组改名」',
+      (await splitToast.getByRole('button', { name: '撤销', exact: true }).isVisible()) && (await splitToast.getByRole('button', { name: '前往', exact: true }).isVisible()),
+      '拆分转换完成 toast 带「撤销」和「前往」',
     );
+    // 撤销：删掉新建的三个分组，恢复源 Space / 源分组（含图标颜色）/ 条目原分组
+    await splitToast.getByRole('button', { name: '撤销', exact: true }).click();
+    await waitFor(async () => (await spacesData()).some((s) => s.name === '分离测试'), { label: '撤销后分离测试 Space 恢复' });
+    const sa2 = await data();
+    const src2 = sa2.spaces.find((s) => s.name === '分离测试');
+    const srcGroups2 = sa2.groups.filter((g) => g.spaceId === src2?.id);
+    const gTemp2 = srcGroups2.find((g) => g.kind === 'temp');
+    const gDef2 = srcGroups2.find((g) => g.kind === 'default');
+    const gA2 = srcGroups2.find((g) => g.id === splitA);
+    const gB2 = srcGroups2.find((g) => g.id === splitB);
+    check(
+      !!src2 && !!gTemp2 && !!gDef2 && gA2?.name === '甲' && gB2?.name === '乙' && gTemp2.id === splitTemp.id && gDef2.id === splitDef.id,
+      '点「撤销」：源 Space「分离测试」和它的临时 / 默认 / 甲 / 乙分组都回来了',
+    );
+    check(
+      gA2?.icon?.value === beforeGroups.find((g) => g.id === splitA)?.icon?.value &&
+        gA2?.color === beforeGroups.find((g) => g.id === splitA)?.color &&
+        gB2?.color === beforeGroups.find((g) => g.id === splitB)?.color,
+      '撤销后源分组「甲」「乙」的图标和颜色恢复',
+    );
+    check(
+      !sa2.groups.some((g) => g.spaceId === workId && (g.name === '分离测试' || g.name === '乙组改名')) && !sa2.groups.some((g) => g.spaceId === personalId && g.name === '甲组改名'),
+      '撤销后这次新建的「分离测试」「甲组改名」「乙组改名」分组被删除',
+    );
+    const sEntries2 = sa2.entries.filter((e) => e.url.startsWith(base + '/s'));
+    const sGroupOf = (frag) => sEntries2.find((e) => e.url.endsWith(frag))?.groupId;
+    check(
+      sEntries2.length === 4 && sEntries2.every((e) => e.spaceId === splitSrcId) && sGroupOf('/s1') === splitTemp.id && sGroupOf('/s2') === splitDef.id && sGroupOf('/s3') === splitA && sGroupOf('/s4') === splitB,
+      '撤销后 s1–s4 回到源 Space 的原分组（临时 / 默认 / 甲 / 乙）',
+    );
+    check((await spaceHeader()) === '默认', '撤销拆分转换后当前视图仍是「默认」');
     await clearToasts();
-    await cmd('switchSpace', normalWin, defaultSpace.id, { activate: false });
-    await waitSpace('默认');
     await sleep(300);
   }
 
@@ -1247,13 +1416,40 @@ try {
     const winViews = await idbAll('windows');
     check(winViews.find((w) => w.windowId === normalWin)?.spaceId === arch?.id, '窗口视图记录指向「归档空间」');
     check((await panel.locator('button[aria-label^="新建测试"]').count()) === 0, 'Space 栏里不再有源 Space');
-    const nToast = panel.locator('[data-sonner-toast]').filter({ hasText: '已将「新建测试」转为「归档空间」里的分组' });
+    const nToast = toastWith('已将「新建测试」转为「归档空间」里的分组');
     await nToast.waitFor({ state: 'visible', timeout: 4000 });
-    check(true, '转换完成提示「已将「新建测试」转为「归档空间」里的分组」');
+    check(
+      (await nToast.getByRole('button', { name: '撤销', exact: true }).isVisible()) && (await nToast.getByRole('button', { name: '前往', exact: true }).count()) === 0,
+      '转换当前 Space 的 toast 带「撤销」、没有「前往」',
+    );
+    // 撤销：删除新建的 Space 和分组，恢复源 Space / 源分组 / 条目 / 窗口视图 / lastSpaceId
+    await nToast.getByRole('button', { name: '撤销', exact: true }).click();
+    await waitSpace('新建测试');
+    const na2 = await data();
+    const src2 = na2.spaces.find((s) => s.name === '新建测试');
+    const archGone = !na2.spaces.some((s) => s.name === '归档空间');
+    const gTemp2 = na2.groups.find((g) => g.id === newTemp.id);
+    const gDef2 = na2.groups.find((g) => g.id === newDef.id);
+    const gSub2 = na2.groups.find((g) => g.id === newSub);
+    check(
+      !!src2 && archGone && gTemp2?.spaceId === src2?.id && gDef2?.spaceId === src2?.id && gSub2?.spaceId === src2?.id && gSub2?.name === '子组',
+      '点「撤销」：新建的「归档空间」被删除，源 Space 和它的分组回来了',
+    );
+    const nEntries2 = na2.entries.filter((e) => e.url.startsWith(base + '/n'));
+    const nGroupOf = (frag) => nEntries2.find((e) => e.url.endsWith(frag))?.groupId;
+    check(
+      nEntries2.length === 3 && nEntries2.every((e) => e.spaceId === newSrcId) && nGroupOf('/n1') === newTemp.id && nGroupOf('/n2') === newDef.id && nGroupOf('/n3') === newSub,
+      '撤销后 n1–n3 回到源 Space 的原分组（临时 / 默认 / 子组）',
+    );
+    const views2 = await idbAll('windows');
+    check(views2.find((w) => w.windowId === normalWin)?.spaceId === newSrcId, '撤销后窗口视图记录回到源 Space「新建测试」');
+    const meta2 = await idbAll('meta');
+    check(meta2.find((m) => m.key === 'lastSpaceId')?.value === newSrcId, '撤销后 lastSpaceId 恢复为「新建测试」');
+    check((await spaceHeader()) === '新建测试', '撤销后当前窗口切回源 Space「新建测试」');
     await clearToasts();
     await cmd('switchSpace', normalWin, defaultSpace.id, { activate: false });
     await waitSpace('默认');
-    await sleep(400);
+    await sleep(450);
   }
 
   // ======================================================================
@@ -1322,7 +1518,7 @@ try {
   }
 
   // ======================================================================
-  // 5. 拖拽（dnd-kit + 虚拟滚动原生拖拽）
+  // 5. 拖拽：确认（跨 Space / 合并）、撤销、排序、虚拟滚动
   // ======================================================================
   section('5. 拖拽：准备「合并测试」「跨组目标」的数据');
   const mergeSpaceId = await cmd('createSpace', '合并测试', '🎯');
@@ -1372,208 +1568,482 @@ try {
     await sleep(250);
   }
 
-  section('5. 拖拽：条目拖到 Space 图标（临时→临时区，其他→默认分组）');
+  section('5. 拖拽：同 Space 条目移动 / 同组排序（无确认，有撤销）');
   {
-    // 临时条目 k2 → 个人（进临时区）
+    // 同 Space 跨分组：x2（乙组）拖到丙组 x3 行上方 → 无确认；toast「已移到「丙组」分组」+ 撤销；撤销恢复
     {
-      const b = await rowBoxByTitle('k2');
-      const s = await spaceBox(personalId);
-      await kitStart(b, s.x + s.width / 2, s.y + s.height / 2, { steps: 12 });
-      const overDrops = await dropAttrs('[data-space-drop]');
-      check(overDrops.some((d) => d.row === personalId && d.drop === 'over'), '拖动条目悬停在 Space 图标上时高亮 data-space-drop=over');
-      await sleep(100);
+      const b = await rowBoxByTitle('x2');
+      const tgt = await rowBoxByTitle('x3');
+      await kitStart(b, tgt.x + tgt.width / 2, tgt.y + tgt.height * 0.3, { steps: 12 });
       await kitEnd();
-      const e = await findEntry('/k2');
-      const perTemp = await tempGroupOf(personalId);
-      check(e.spaceId === personalId && e.groupId === perTemp.id, '把临时条目 k2 拖到「个人」图标 → 进「个人」的临时区');
-      check((await spaceHeader()) === '合并测试', '拖到 Space 图标后当前视图仍是「合并测试」');
+      const x2 = await findEntry('/x2');
+      check(x2.groupId === gBing && (await dialog().count()) === 0, '同 Space 内把 x2 拖到丙组条目前：不弹确认，直接进「丙组」');
+      const order = await entryOrderInGroup(gBing);
+      check(order.join(',') === 'x2,x3', `x2 按指针位置排在 x3 前（${order.join(' / ')}）`);
+      const toast = toastWith('已移到「丙组」分组');
+      await toast.waitFor({ state: 'visible', timeout: 4000 });
+      check(
+        (await toast.getByRole('button', { name: '撤销', exact: true }).isVisible()) && (await toast.getByRole('button', { name: '前往', exact: true }).count()) === 0,
+        '同 Space 移动的 toast 有「撤销」、没有「前往」',
+      );
+      await toast.getByRole('button', { name: '撤销', exact: true }).click();
+      await waitFor(async () => (await findEntry('/x2')).groupId === gYi, { label: '撤销后 x2 回到乙组' });
+      check((await findEntry('/x2')).groupId === gYi && (await entryOrderInGroup(gBing)).join(',') === 'x3', '点「撤销」：x2 回到乙组，丙组恢复只有 x3');
+      await sleep(300);
     }
-    // 分组条目 k1 → 工作（进默认分组）
+    // 同组排序：把 k3 拖到 k1 上方 → 无确认；toast「已调整条目顺序」；撤销恢复顺序
+    {
+      const b = await rowBoxByTitle('k3');
+      const tgt = await rowBoxByTitle('k1');
+      await kitStart(b, tgt.x + tgt.width / 2, tgt.y + tgt.height * 0.3, { steps: 12 });
+      await kitEnd();
+      const mergeDef = await defaultGroupOf(mergeSpaceId);
+      const order = await entryOrderInGroup(mergeDef.id);
+      check(order.join(',') === 'k3,k1' && (await dialog().count()) === 0, `同组拖动排序：k3 排到 k1 前（${order.join(' / ')}），不弹确认`);
+      const toast = toastWith('已调整条目顺序');
+      await toast.waitFor({ state: 'visible', timeout: 4000 });
+      check(await toast.getByRole('button', { name: '撤销', exact: true }).isVisible(), '同组排序后 toast「已调整条目顺序」带「撤销」');
+      await toast.getByRole('button', { name: '撤销', exact: true }).click();
+      await waitFor(async () => (await entryOrderInGroup(mergeDef.id)).join(',') === 'k1,k3', { label: '撤销后条目顺序恢复' });
+      check((await entryOrderInGroup(mergeDef.id)).join(',') === 'k1,k3', '点「撤销」恢复条目原顺序（k1 / k3）');
+      await sleep(300);
+    }
+  }
+
+  section('5. 拖拽：条目拖到 Space 图标（跨 Space 确认；取消不改、确认、撤销 / 前往）');
+  {
+    // 临时条目 k2 → 个人：先取消，再确认，再撤销
+    {
+      const dragToPersonal = async () => {
+        const b = await rowBoxByTitle('k2');
+        const s = await spaceBox(personalId);
+        await kitStart(b, s.x + s.width / 2, s.y + s.height / 2, { steps: 12 });
+        const overDrops = await dropAttrs('[data-space-drop]');
+        await sleep(100);
+        await kitEnd();
+        return overDrops;
+      };
+      const mergeTemp = await tempGroupOf(mergeSpaceId);
+      let overDrops = await dragToPersonal();
+      check(overDrops.some((d) => d.row === personalId && d.drop === 'over'), '拖动条目悬停在 Space 图标上时高亮 data-space-drop=over');
+      let dlg = await confirmDialog();
+      let info = await confirmDialogInfo(dlg);
+      check(info.title === '把 1 个条目移到「个人」？', `拖到其他 Space 图标弹确认：${info.title}`);
+      check(info.text.includes('临时条目会进入「个人」的临时区，其余条目进入它的默认分组。'), '确认弹窗说明目标 Space 的落点（临时区 / 默认分组）');
+      await panel.screenshot({ path: 'e2e/ui-confirm-move.png' });
+      console.log('截图：e2e/ui-confirm-move.png');
+      await clickConfirm(dlg, false);
+      let k2 = await findEntry('/k2');
+      check(k2.spaceId === mergeSpaceId && k2.groupId === mergeTemp.id && (await panel.locator('[data-sonner-toast]').count()) === 0, '取消确认：k2 没动、不弹提示');
+      await sleep(250);
+      overDrops = await dragToPersonal();
+      dlg = await confirmDialog();
+      await clickConfirm(dlg, true);
+      await waitFor(async () => (await findEntry('/k2')).spaceId === personalId, { label: '确认后 k2 移到个人' });
+      k2 = await findEntry('/k2');
+      const perTemp = await tempGroupOf(personalId);
+      check(k2.groupId === perTemp.id, '确认后临时条目 k2 进「个人」的临时区');
+      const toast = toastWith('已移到「个人」');
+      await toast.waitFor({ state: 'visible', timeout: 4000 });
+      check(
+        (await toast.getByRole('button', { name: '撤销', exact: true }).isVisible()) && (await toast.getByRole('button', { name: '前往', exact: true }).isVisible()),
+        '跨 Space 移动后 toast「已移到「个人」」带「撤销」和「前往」',
+      );
+      await toast.getByRole('button', { name: '撤销', exact: true }).click();
+      await waitFor(async () => (await findEntry('/k2')).spaceId === mergeSpaceId, { label: '撤销后 k2 回到合并测试' });
+      k2 = await findEntry('/k2');
+      check(k2.groupId === mergeTemp.id && (await spaceHeader()) === '合并测试', '点「撤销」：k2 回到合并测试临时区、视图不变');
+      await sleep(300);
+    }
+    // 分组条目 k1 → 工作：确认后 toast 带「前往」，点前往切到工作查看
     {
       const b = await rowBoxByTitle('k1');
       const s = await spaceBox(workId);
       await kitStart(b, s.x + s.width / 2, s.y + s.height / 2, { steps: 12 });
       await sleep(100);
       await kitEnd();
-      const e = await findEntry('/k1');
+      const dlg = await confirmDialog();
+      const info = await confirmDialogInfo(dlg);
+      check(info.title === '把 1 个条目移到「工作」？', '拖分组条目到 Space 图标同样弹确认（「工作」）');
+      await clickConfirm(dlg, true);
       const workDefault = await defaultGroupOf(workId);
-      check(e.spaceId === workId && e.groupId === workDefault.id, '把分组条目 k1 拖到「工作」图标 → 进「工作」的默认分组');
-      check((await spaceHeader()) === '合并测试', '拖到 Space 图标后当前视图仍是「合并测试」');
+      await waitFor(async () => {
+        const e = await findEntry('/k1');
+        return e.spaceId === workId && e.groupId === workDefault.id;
+      }, { label: 'k1 移到工作默认分组' });
+      const toast = toastWith('已移到「工作」');
+      await toast.waitFor({ state: 'visible', timeout: 4000 });
+      check(await toast.getByRole('button', { name: '前往', exact: true }).isVisible(), '跨 Space 移动 toast 带「前往」');
+      await toast.getByRole('button', { name: '前往', exact: true }).click();
+      await waitSpace('工作');
+      await waitFor(async () => (await panel.getByText('页面 k1', { exact: true }).count()) > 0, { label: '「工作」列表显示 k1' });
+      check((await spaceHeader()) === '工作' && (await panel.getByText('页面 k1', { exact: true }).isVisible()), '点「前往」切到「工作」，能看到移入的 k1');
+      await clearToasts();
+      await cmd('switchSpace', normalWin, mergeSpaceId, { activate: false });
+      await waitSpace('合并测试');
+      await sleep(450);
     }
   }
 
-  section('5. 拖拽：悬停 Space 图标约 500ms 切 Space，再拖进目标分组');
+  section('5. 拖拽：悬停切 Space 后拖进目标分组（确认、取消回退视图、撤销切回源 Space）');
   {
-    const b = await rowBoxByTitle('k3');
-    const s = await spaceBox(crossSpaceId);
-    await kitStart(b, s.x + s.width / 2, s.y + s.height / 2, { steps: 12 });
-    await sleep(750);
-    await waitSpace('跨组目标');
-    check((await spaceHeader()) === '跨组目标', '拖动悬停「跨组目标」图标约 500ms 后切换到该 Space');
-    const targetRow = await rowBoxByTitle('t1');
-    await panel.mouse.move(targetRow.x + targetRow.width / 2, targetRow.y + targetRow.height * 0.3, { steps: 12 });
-    await sleep(220);
-    await kitEnd();
-    const e = await findEntry('/k3');
-    check(e.spaceId === crossSpaceId && e.groupId === gTarget, '悬停切 Space 后把 k3 拖到「目标组」的 t1 行 → k3 进「目标组」');
+    const start = async () => {
+      const b = await rowBoxByTitle('k3');
+      const s = await spaceBox(crossSpaceId);
+      await kitStart(b, s.x + s.width / 2, s.y + s.height / 2, { steps: 12 });
+      await sleep(750);
+      await waitSpace('跨组目标');
+      const tgt = await rowBoxByTitle('t1');
+      await panel.mouse.move(tgt.x + tgt.width / 2, tgt.y + tgt.height * 0.3, { steps: 12 });
+      await sleep(220);
+      await kitEnd();
+    };
+    const mergeDef = await defaultGroupOf(mergeSpaceId);
+    // 第一次：取消 → 视图切回合并测试、k3 不动
+    await start();
+    check((await spaceHeader()) === '跨组目标', '拖动悬停「跨组目标」图标约 500ms 后切到该 Space');
+    let dlg = await confirmDialog();
+    let info = await confirmDialogInfo(dlg);
+    check(info.title === '把 1 个条目移到「跨组目标」？', `悬停切 Space 后放进目标分组的确认标题：${info.title}`);
+    check(info.text.includes('条目会离开「合并测试」，移到「跨组目标」的「目标组」分组。'), '确认弹窗说明从哪个 Space 移到哪个分组');
+    await clickConfirm(dlg, false);
+    await waitSpace('合并测试');
+    let k3 = await findEntry('/k3');
+    check(
+      k3.spaceId === mergeSpaceId && k3.groupId === mergeDef.id && (await panel.locator('[data-sonner-toast]').count()) === 0,
+      '取消确认：k3 仍在合并测试默认分组，视图切回源 Space「合并测试」，不弹提示',
+    );
+    await sleep(250);
+    // 第二次：确认 → 进目标组排在 t1 前；撤销（当前停在目标 Space）→ 切回源 Space
+    await start();
+    dlg = await confirmDialog();
+    await clickConfirm(dlg, true);
+    await waitFor(async () => {
+      const e = await findEntry('/k3');
+      return e.spaceId === crossSpaceId && e.groupId === gTarget;
+    }, { label: '确认后 k3 进目标组' });
     const order = await entryOrderInGroup(gTarget);
     check(order.indexOf('k3') < order.indexOf('t1'), `k3 按指针位置排在 t1 之前（${order.join(' / ')}）`);
-    await cmd('switchSpace', normalWin, mergeSpaceId, { activate: false });
+    const toast = toastWith('已移到「跨组目标」');
+    await toast.waitFor({ state: 'visible', timeout: 4000 });
+    check(
+      (await toast.getByRole('button', { name: '撤销', exact: true }).isVisible()) && (await toast.getByRole('button', { name: '前往', exact: true }).count()) === 0,
+      '视图已在目标 Space 时 toast 只有「撤销」、没有「前往」',
+    );
+    await toast.getByRole('button', { name: '撤销', exact: true }).click();
     await waitSpace('合并测试');
-    await sleep(500);
-  }
-
-  section('5. 拖拽：分组拖到另一分组 = 合并（条目行进目标组）');
-  {
-    const src = await groupBox(gJia);
-    const x2Before = await findEntry('/x2');
-    const tgt = await rowBoxByTitle('x2');
-    await kitStart(src, tgt.x + tgt.width / 2, tgt.y + tgt.height / 2, { steps: 14 });
-    await sleep(220);
-    const hints = await dropAttrs('[data-drop]');
-    check(hints.some((h) => h.row === `e:${x2Before.id}` && h.drop === 'merge'), '拖到目标分组条目行时行上标出 data-drop=merge');
-    await panel.screenshot({ path: 'e2e/ui-group-drag.png' });
-    console.log('截图：e2e/ui-group-drag.png');
-    await kitEnd();
-    const gs = await groupsData();
-    check(!gs.some((g) => g.id === gJia), '源分组「甲组」已删除（合并）');
-    const x1 = await findEntry('/x1');
-    check(x1.groupId === gYi && x1.spaceId === mergeSpaceId, '甲组的 x1 并入「乙组」');
-    const list = await entryOrderInGroup(gYi);
-    check(list.join(',') === 'x2,x1', `条目追加在目标分组现有条目之后（${list.join(' / ')}）`);
-  }
-
-  section('5. 拖拽：分组排序（拖标题上/下边缘）');
-  {
-    // 当前顺序：乙组(x2,x1) → 丙组(x3) → 丁组(x4) → 搬走组(x6)；把丁组拖到丙组标题上边缘 = before
-    const src = await groupBox(gDing);
-    const tgt = await groupBox(gBing);
-    await kitStart(src, tgt.x + 30, tgt.y + 2, { steps: 16 });
-    await sleep(200);
-    const hints = await dropAttrs('[data-drop]');
-    check(hints.some((h) => h.row === `g:${gBing}` && h.drop === 'before'), '拖到分组标题上边缘时行上标出 data-drop=before');
-    await kitEnd();
-    const order = await normalGroupNames(mergeSpaceId);
+    k3 = await findEntry('/k3');
     check(
-      order.slice(0, 4).join(',') === '乙组,丁组,丙组,搬走组' && order.indexOf('丁组') < order.indexOf('丙组'),
-      `拖标题上边缘后丁组排到丙组前面：${order.join(' / ')}`,
+      k3.spaceId === mergeSpaceId && k3.groupId === mergeDef.id && (await entryOrderInGroup(gTarget)).join(',') === 't1',
+      '点「撤销」：k3 回到合并测试默认分组、目标组恢复只有 t1，视图切回源 Space',
     );
-    // 再把丁组拖到丙组标题下边缘 = after → 丁组排到丙组后面
-    const src2 = await groupBox(gDing);
-    const tgt2 = await groupBox(gBing);
-    await kitStart(src2, tgt2.x + 30, tgt2.y + tgt2.height * 0.87, { steps: 16 });
-    await sleep(200);
-    const hints2 = await dropAttrs('[data-drop]');
-    check(hints2.some((h) => h.row === `g:${gBing}` && h.drop === 'after'), '拖到分组标题下边缘时行上标出 data-drop=after');
-    await kitEnd();
-    const order2 = await normalGroupNames(mergeSpaceId);
-    check(
-      order2.slice(0, 4).join(',') === '乙组,丙组,丁组,搬走组' && order2.indexOf('丁组') > order2.indexOf('丙组'),
-      `拖标题下边缘后丁组排到丙组后面：${order2.join(' / ')}`,
-    );
+    await sleep(300);
   }
 
-  section('5. 拖拽：分组标题中间 50% = 合并');
+  section('5. 拖拽：分组标题上/下各 50% = 排序前后（无确认、有撤销）；标题中间不再合并');
   {
-    // 当前顺序：乙组 → 丙组 → 丁组 → 搬走组；把丁组拖到乙组标题中间 = merge
-    const src = await groupBox(gDing);
-    const tgt = await groupBox(gYi);
-    await kitStart(src, tgt.x + 40, tgt.y + tgt.height / 2, { steps: 16 });
-    await sleep(200);
-    const hints = await dropAttrs('[data-drop]');
-    check(hints.some((h) => h.row === `g:${gYi}` && h.drop === 'merge'), '拖到分组标题中间 50% 时行上标出 data-drop=merge');
-    await kitEnd();
-    const gs = await groupsData();
-    check(!gs.some((g) => g.id === gDing), '源分组「丁组」已删除（标题中间合并）');
-    const x4 = await findEntry('/x4');
-    check(x4.groupId === gYi && x4.spaceId === mergeSpaceId, '丁组的 x4 并入「乙组」');
-    const list = await entryOrderInGroup(gYi);
-    check(list.join(',') === 'x2,x1,x4', `合并后条目顺序：${list.join(' / ')}`);
+    // 当前普通分组顺序：甲组、乙组、丙组、丁组、搬走组、虚拟组、虚拟乙组
+    // 上边缘：丁组 → 丙组标题顶部 = before
+    {
+      const src = await groupBox(gDing);
+      const tgt = await groupBox(gBing);
+      await kitStart(src, tgt.x + 30, tgt.y + 2, { steps: 16 });
+      await sleep(200);
+      const hints = await dropAttrs('[data-drop]');
+      check(hints.some((h) => h.row === `g:${gBing}` && h.drop === 'before'), '拖到分组标题上边缘时行上标出 data-drop=before');
+      await kitEnd();
+      const order = await normalGroupNames(mergeSpaceId);
+      check(order.slice(0, 5).join(',') === '甲组,乙组,丁组,丙组,搬走组' && (await dialog().count()) === 0, `拖标题上边缘后丁组排到丙组前、不弹确认：${order.join(' / ')}`);
+      const toast = toastWith('已调整分组顺序');
+      await toast.waitFor({ state: 'visible', timeout: 4000 });
+      check(await toast.getByRole('button', { name: '撤销', exact: true }).isVisible(), '分组排序后 toast「已调整分组顺序」带「撤销」');
+      await toast.getByRole('button', { name: '撤销', exact: true }).click();
+      await waitFor(async () => (await normalGroupNames(mergeSpaceId)).slice(0, 5).join(',') === '甲组,乙组,丙组,丁组,搬走组', { label: '撤销后分组顺序恢复' });
+      check(true, '点「撤销」恢复分组顺序（上边缘排序）');
+      await sleep(300);
+    }
+    // 下边缘：甲组 → 乙组标题底部 = after
+    {
+      const src = await groupBox(gJia);
+      const tgt = await groupBox(gYi);
+      await kitStart(src, tgt.x + 30, tgt.y + tgt.height * 0.87, { steps: 16 });
+      await sleep(200);
+      const hints = await dropAttrs('[data-drop]');
+      check(hints.some((h) => h.row === `g:${gYi}` && h.drop === 'after'), '拖到分组标题下边缘时行上标出 data-drop=after');
+      await kitEnd();
+      const order = await normalGroupNames(mergeSpaceId);
+      check(order.slice(0, 4).join(',') === '乙组,甲组,丙组,丁组', `拖标题下边缘后甲组排到乙组后：${order.join(' / ')}`);
+      const toast = toastWith('已调整分组顺序');
+      await toast.waitFor({ state: 'visible', timeout: 4000 });
+      await toast.getByRole('button', { name: '撤销', exact: true }).click();
+      await waitFor(async () => (await normalGroupNames(mergeSpaceId)).slice(0, 4).join(',') === '甲组,乙组,丙组,丁组', { label: '撤销后分组顺序恢复' });
+      check(true, '点「撤销」恢复分组顺序（下边缘排序）');
+      await sleep(300);
+    }
+    // 标题中间 50%：现在也是排序（before/after），不再合并
+    {
+      const src = await groupBox(gBing);
+      const tgt = await groupBox(gJia);
+      await kitStart(src, tgt.x + 40, tgt.y + tgt.height / 2, { steps: 16 });
+      await sleep(220);
+      const hints = await dropAttrs('[data-drop]');
+      const hint = hints.find((h) => h.row === `g:${gJia}`);
+      check(!!hint && (hint.drop === 'before' || hint.drop === 'after'), `拖到标题中间 50% 现在标出排序（${hint?.drop}），不再标 merge`);
+      await kitEnd();
+      await sleep(300);
+      check((await dialog().count()) === 0, '标题中间排序不弹合并确认也不弹其他确认');
+      const gs = await groupsData();
+      check(gs.some((g) => g.id === gBing) && gs.some((g) => g.id === gJia), '中间 50% 没有把分组并入（甲组、丙组都还在）');
+      const order = await normalGroupNames(mergeSpaceId);
+      check(order.slice(0, 4).join(',') !== '甲组,乙组,丙组,丁组', `拖到标题中间后分组顺序变化：${order.join(' / ')}`);
+      const toast = toastWith('已调整分组顺序');
+      await toast.waitFor({ state: 'visible', timeout: 4000 });
+      await toast.getByRole('button', { name: '撤销', exact: true }).click();
+      await waitFor(async () => (await normalGroupNames(mergeSpaceId)).slice(0, 5).join(',') === '甲组,乙组,丙组,丁组,搬走组', { label: '撤销后分组顺序恢复' });
+      check(true, '点「撤销」恢复标题中间排序前的顺序');
+      await sleep(300);
+    }
   }
 
-  section('5. 拖拽：分组拖到 Space 图标（独立分组，跨 Space 提示 + 前往）');
+  section('5. 拖拽：分组拖到条目行 / 默认 / 临时 = 合并（确认、取消、确认、撤销）');
+  {
+    // 拖到「默认」分组标题 → 也是合并确认（取消不改）
+    {
+      const defId = (await defaultGroupOf(mergeSpaceId)).id;
+      const src = await groupBox(gJia);
+      const tgt = await groupBox(defId);
+      await kitStart(src, tgt.x + 40, tgt.y + tgt.height / 2, { steps: 14 });
+      await sleep(200);
+      const hints = await dropAttrs('[data-drop]');
+      check(hints.some((h) => h.row === `g:${defId}` && h.drop === 'merge'), '拖到「默认」分组标题时提示 merge（不是排序）');
+      await kitEnd();
+      const dlg = await confirmDialog();
+      const info = await confirmDialogInfo(dlg);
+      check(info.title === '把分组「甲组」并入「默认」？', `拖到默认分组的合并确认标题：${info.title}`);
+      check(info.text.includes('「甲组」里的 1 个条目会追加到「默认」末尾，然后删除「甲组」分组。'), '合并确认说明条目追加、源分组删除');
+      await clickConfirm(dlg, false);
+      check(
+        (await groupsData()).some((g) => g.id === gJia) && (await findEntry('/x1')).groupId === gJia && (await panel.locator('[data-sonner-toast]').count()) === 0,
+        '取消确认：甲组和 x1 都还在原处、不弹提示',
+      );
+      await sleep(250);
+    }
+    // 拖到临时区标题 → 也是合并确认（取消不改）
+    {
+      const src = await groupBox(gJia);
+      const tb = await panel.locator('button:has(span.italic)').first().boundingBox();
+      await kitStart(src, tb.x + 40, tb.y + tb.height / 2, { steps: 14 });
+      await sleep(200);
+      await kitEnd();
+      const dlg = await confirmDialog();
+      const info = await confirmDialogInfo(dlg);
+      check(info.title === '把分组「甲组」并入「临时」？', `拖到临时区的合并确认标题：${info.title}`);
+      await clickConfirm(dlg, false);
+      check((await groupsData()).some((g) => g.id === gJia) && (await findEntry('/x1')).groupId === gJia, '取消并入临时区：甲组和 x1 都还在');
+      await sleep(250);
+    }
+    // 条目行合并：甲组 → 乙组 x2 行；取消 → 确认 → 撤销
+    {
+      const x2Before = await findEntry('/x2');
+      let src = await groupBox(gJia);
+      let tgt = await rowBoxByTitle('x2');
+      await kitStart(src, tgt.x + tgt.width / 2, tgt.y + tgt.height / 2, { steps: 14 });
+      await sleep(220);
+      const hints = await dropAttrs('[data-drop]');
+      check(hints.some((h) => h.row === `e:${x2Before.id}` && h.drop === 'merge'), '拖到目标分组条目行时行上标出 data-drop=merge');
+      await panel.screenshot({ path: 'e2e/ui-group-drag.png' });
+      console.log('截图：e2e/ui-group-drag.png');
+      await kitEnd();
+      let dlg = await confirmDialog();
+      let info = await confirmDialogInfo(dlg);
+      check(info.title === '把分组「甲组」并入「乙组」？', `合并确认标题：${info.title}`);
+      await panel.screenshot({ path: 'e2e/ui-confirm-merge.png' });
+      console.log('截图：e2e/ui-confirm-merge.png');
+      await clickConfirm(dlg, false);
+      check((await groupsData()).some((g) => g.id === gJia) && (await findEntry('/x1')).groupId === gJia && (await entryOrderInGroup(gYi)).join(',') === 'x2', '取消合并：甲组和 x1 没动，乙组恢复只有 x2');
+      await sleep(250);
+      // 再拖一次并确认
+      src = await groupBox(gJia);
+      tgt = await rowBoxByTitle('x2');
+      await kitStart(src, tgt.x + tgt.width / 2, tgt.y + tgt.height / 2, { steps: 14 });
+      await sleep(220);
+      await kitEnd();
+      dlg = await confirmDialog();
+      await clickConfirm(dlg, true);
+      await waitFor(async () => !(await groupsData()).some((g) => g.id === gJia), { label: '确认后甲组被合并删除' });
+      const x1 = await findEntry('/x1');
+      check(x1.groupId === gYi && (await entryOrderInGroup(gYi)).join(',') === 'x2,x1', '确认合并：x1 追加到乙组末尾（x2 / x1）');
+      const toast = toastWith('已把分组「甲组」并入「乙组」');
+      await toast.waitFor({ state: 'visible', timeout: 4000 });
+      check(await toast.getByRole('button', { name: '撤销', exact: true }).isVisible(), '合并后 toast 带「撤销」');
+      await toast.getByRole('button', { name: '撤销', exact: true }).click();
+      await waitFor(async () => (await groupsData()).some((g) => g.id === gJia), { label: '撤销后甲组恢复' });
+      const x1After = await findEntry('/x1');
+      check(
+        x1After.groupId === gJia && (await entryOrderInGroup(gYi)).join(',') === 'x2' && (await entryOrderInGroup(gJia)).join(',') === 'x1',
+        '点「撤销」：甲组和 x1 恢复，乙组恢复只有 x2',
+      );
+      await sleep(300);
+    }
+  }
+
+  section('5. 拖拽：分组跨 Space 合并（确认、取消回退视图、撤销切回源 Space）');
+  {
+    const start = async () => {
+      const src = await groupBox(gBing);
+      const s = await spaceBox(crossSpaceId);
+      await kitStart(src, s.x + s.width / 2, s.y + s.height / 2, { steps: 12 });
+      await sleep(750);
+      await waitSpace('跨组目标');
+      const tgt = await rowBoxByTitle('t1');
+      await panel.mouse.move(tgt.x + tgt.width / 2, tgt.y + tgt.height / 2, { steps: 12 });
+      await sleep(220);
+      const hints = await dropAttrs('[data-drop]');
+      await kitEnd();
+      return hints;
+    };
+    const t1Id = (await findEntry('/t1')).id;
+    let hints = await start();
+    check(hints.some((h) => h.row === `e:${t1Id}` && h.drop === 'merge'), '跨 Space 拖到目标分组条目行时行上标出 data-drop=merge');
+    let dlg = await confirmDialog();
+    let info = await confirmDialogInfo(dlg);
+    check(info.title === '把分组「丙组」并入「目标组（跨组目标）」？', `跨 Space 合并确认标题：${info.title}`);
+    check(info.text.includes('「丙组」里的 1 个条目会追加到「目标组（跨组目标）」末尾，然后删除「丙组」分组。'), '跨 Space 合并确认说明源/目标分组和条目数');
+    await clickConfirm(dlg, false);
+    await waitSpace('合并测试');
+    check(
+      (await groupsData()).some((g) => g.id === gBing) && (await findEntry('/x3')).groupId === gBing && (await entryOrderInGroup(gTarget)).join(',') === 't1' && (await panel.locator('[data-sonner-toast]').count()) === 0,
+      '取消跨 Space 合并：丙组/x3 没动、不弹提示，视图切回源 Space「合并测试」',
+    );
+    await sleep(250);
+    // 再合并并确认 → 撤销（当前停在目标 Space，撤销切回源 Space）
+    await start();
+    dlg = await confirmDialog();
+    await clickConfirm(dlg, true);
+    await waitFor(async () => !(await groupsData()).some((g) => g.id === gBing), { label: '跨 Space 合并完成' });
+    const x3 = await findEntry('/x3');
+    check(x3.spaceId === crossSpaceId && x3.groupId === gTarget && (await entryOrderInGroup(gTarget)).join(',') === 't1,x3', '确认后 x3 跨 Space 追加到目标组末尾（t1 / x3）');
+    const toast = toastWith('已把分组「丙组」并入「目标组（跨组目标）」');
+    await toast.waitFor({ state: 'visible', timeout: 4000 });
+    check(
+      (await toast.getByRole('button', { name: '撤销', exact: true }).isVisible()) && (await toast.getByRole('button', { name: '前往', exact: true }).count()) === 0,
+      '视图已在目标 Space 时合并 toast 只有「撤销」、没有「前往」',
+    );
+    await toast.getByRole('button', { name: '撤销', exact: true }).click();
+    await waitSpace('合并测试');
+    check(
+      (await groupsData()).some((g) => g.id === gBing) && (await findEntry('/x3')).groupId === gBing && (await entryOrderInGroup(gTarget)).join(',') === 't1',
+      '点「撤销」：丙组和 x3 回到合并测试、目标组恢复只有 t1，视图切回合并测试',
+    );
+    await sleep(300);
+  }
+
+  section('5. 拖拽：分组拖到 Space 图标（确认 + 撤销 + 前往）');
   {
     const src = await groupBox(gMove);
     const s = await spaceBox(personalId);
     await kitStart(src, s.x + s.width / 2, s.y + s.height / 2, { steps: 12 });
     await sleep(100);
     await kitEnd();
-    const moved = await groupByName(personalId, '搬走组');
+    const dlg = await confirmDialog();
+    const info = await confirmDialogInfo(dlg);
+    check(info.title === '把分组「搬走组」移到「个人」？', `分组拖到 Space 图标的确认标题：${info.title}`);
+    check(info.text.includes('分组「搬走组」里的 1 个条目会一起移动，分组保留在「个人」里。'), '确认弹窗说明条目随分组一起移动');
+    await clickConfirm(dlg, true);
+    const moved = await waitFor(async () => await groupByName(personalId, '搬走组'), { label: '搬走组移到个人' });
     const x6 = await findEntry('/x6');
-    check(!!moved && x6.spaceId === personalId && x6.groupId === moved.id, '「搬走组」（含 x6）移到「个人」成为独立分组');
-    const toast = panel.locator('[data-sonner-toast]').filter({ hasText: '分组已移到「个人」' });
+    check(x6.spaceId === personalId && x6.groupId === moved.id, '确认后「搬走组」（含 x6）移到「个人」成为独立分组');
+    const toast = toastWith('分组已移到「个人」');
     await toast.waitFor({ state: 'visible', timeout: 4000 });
-    check(await toast.getByRole('button', { name: '前往' }).isVisible(), '分组跨 Space 拖动后提示「分组已移到「个人」」+「前往」');
-    check((await spaceHeader()) === '合并测试', '放下后当前视图仍是「合并测试」');
-    await clearToasts();
-    await sleep(250);
+    check(
+      (await toast.getByRole('button', { name: '撤销', exact: true }).isVisible()) && (await toast.getByRole('button', { name: '前往', exact: true }).isVisible()),
+      '分组跨 Space 移动后 toast 带「撤销」和「前往」',
+    );
+    await toast.getByRole('button', { name: '撤销', exact: true }).click();
+    await waitFor(async () => await groupByName(mergeSpaceId, '搬走组'), { label: '撤销后搬走组回到合并测试' });
+    const x6After = await findEntry('/x6');
+    check(
+      x6After.spaceId === mergeSpaceId && x6After.groupId === gMove && (await spaceHeader()) === '合并测试',
+      '点「撤销」：搬走组和 x6 回到合并测试，视图不变',
+    );
+    await sleep(300);
   }
 
-  section('5. 拖拽：分组跨 Space 合并（悬停切 Space 后拖到目标分组）');
+  section('5. 拖拽：虚拟滚动（原生 HTML5 拖拽）排序 / 合并确认 / 条目到 Space 图标');
   {
-    const src = await groupBox(gBing);
-    const s = await spaceBox(crossSpaceId);
-    await kitStart(src, s.x + s.width / 2, s.y + s.height / 2, { steps: 12 });
-    await sleep(750);
-    await waitSpace('跨组目标');
-    check((await spaceHeader()) === '跨组目标', '拖分组悬停「跨组目标」图标约 500ms 后切到该 Space');
-    const t1Before = await findEntry('/t1');
-    const tgt = await rowBoxByTitle('t1');
-    await panel.mouse.move(tgt.x + tgt.width / 2, tgt.y + tgt.height / 2, { steps: 12 });
-    await sleep(220);
-    const hints = await dropAttrs('[data-drop]');
-    check(hints.some((h) => h.row === `e:${t1Before.id}` && h.drop === 'merge'), '跨 Space 拖到目标分组条目行时行上标出 data-drop=merge');
-    await kitEnd();
-    const gs = await groupsData();
-    check(!gs.some((g) => g.id === gBing), '源分组「丙组」已删除（跨 Space 合并）');
-    const x3 = await findEntry('/x3');
-    check(x3.groupId === gTarget && x3.spaceId === crossSpaceId, '丙组的 x3 跨 Space 并入「跨组目标 / 目标组」');
-    const list = await entryOrderInGroup(gTarget);
-    check(list.includes('x3') && list.indexOf('x3') > list.indexOf('t1'), `x3 追加在目标分组现有条目之后（${list.join(' / ')}）`);
-    check((await spaceHeader()) === '跨组目标', '合并后停留在「跨组目标」');
-  }
-
-  section('5. 拖拽：虚拟滚动（原生 HTML5 拖拽）合并分组 + 条目拖到 Space 图标');
-  {
-    await cmd('switchSpace', normalWin, mergeSpaceId, { activate: false });
-    await waitSpace('合并测试');
-    await sleep(500);
     await setSettings({ virtualList: true });
     await sleep(1000);
-    // 虚拟滚动：分组标题拖到另一分组标题中间 = 合并
+    // 1) 分组排序：丁组 → 丙组标题上边缘 = before；toast + 撤销
     {
-      const src = await vGroupBox('虚拟组');
-      const tgt = await vGroupBox('虚拟乙组');
+      const src = await vGroupBox('丁组');
+      const tgt = await vGroupBox('丙组');
       await nativeStart(src, { dx: 30 });
-      await nativeTo(tgt.x + 40, tgt.y + tgt.height / 2, 14);
+      await nativeTo(tgt.x + 40, tgt.y + tgt.height * 0.25, 14);
       const hints = await dropAttrs('[data-drop]');
-      check(hints.some((h) => h.drop === 'merge' && h.text.includes('虚拟乙组')), '虚拟滚动：分组拖到目标分组标题中间时 data-drop=merge');
+      check(hints.some((h) => h.drop === 'before' && h.text.includes('丙组')), '虚拟滚动：分组拖到标题上半区时 data-drop=before');
       await nativeEnd();
-      const gs = await groupsData();
-      check(!gs.some((g) => g.id === gVirtual), '虚拟滚动：源分组「虚拟组」已合并删除');
-      const v1 = await findEntry('/v1');
-      check(v1.groupId === gVirtual2 && v1.spaceId === mergeSpaceId, '虚拟滚动：v1 并入「虚拟乙组」');
+      const order = await normalGroupNames(mergeSpaceId);
+      check(order.slice(0, 5).join(',') === '甲组,乙组,丁组,丙组,搬走组' && (await dialog().count()) === 0, `虚拟滚动分组排序（不弹确认）：${order.join(' / ')}`);
+      const toast = toastWith('已调整分组顺序');
+      await toast.waitFor({ state: 'visible', timeout: 4000 });
+      await toast.getByRole('button', { name: '撤销', exact: true }).click();
+      await waitFor(async () => (await normalGroupNames(mergeSpaceId)).slice(0, 5).join(',') === '甲组,乙组,丙组,丁组,搬走组', { label: '虚拟滚动排序撤销' });
+      check(true, '虚拟滚动分组排序后点「撤销」恢复顺序');
+      await sleep(300);
     }
-    // 虚拟滚动：条目原生拖到 Space 图标
+    // 2) 条目行合并：甲组 → 乙组 x2 行；弹确认，确认后合并 + 撤销
     {
-      const b = await rowBoxByTitle('x2');
+      const src = await vGroupBox('甲组');
+      const tgt = await rowBoxByTitle('x2');
+      await nativeStart(src, { dx: 30 });
+      await nativeTo(tgt.x + tgt.width / 2, tgt.y + tgt.height / 2, 14);
+      const hints = await dropAttrs('[data-drop]');
+      check(hints.some((h) => h.drop === 'merge'), '虚拟滚动：分组拖到条目行时 data-drop=merge');
+      await nativeEnd();
+      const dlg = await confirmDialog();
+      const info = await confirmDialogInfo(dlg);
+      check(info.title === '把分组「甲组」并入「乙组」？', '虚拟滚动合并同样弹确认弹窗');
+      await clickConfirm(dlg, true);
+      await waitFor(async () => !(await groupsData()).some((g) => g.id === gJia), { label: '虚拟滚动合并完成' });
+      const x1 = await findEntry('/x1');
+      check(x1.groupId === gYi && (await entryOrderInGroup(gYi)).join(',') === 'x2,x1', '虚拟滚动确认合并：x1 追加到乙组末尾');
+      const toast = toastWith('已把分组「甲组」并入「乙组」');
+      await toast.waitFor({ state: 'visible', timeout: 4000 });
+      await toast.getByRole('button', { name: '撤销', exact: true }).click();
+      await waitFor(async () => (await groupsData()).some((g) => g.id === gJia), { label: '虚拟滚动合并撤销' });
+      check((await findEntry('/x1')).groupId === gJia && (await entryOrderInGroup(gYi)).join(',') === 'x2', '虚拟滚动合并后点「撤销」恢复甲组和 x1');
+      await sleep(300);
+    }
+    // 3) 条目原生拖到 Space 图标（跨 Space 确认）
+    {
+      const b = await rowBoxByTitle('k3');
       const s = await spaceBox(workId);
       await nativeStart(b);
       await nativeTo(s.x + s.width / 2, s.y + s.height / 2, 12);
       await sleep(100);
       await nativeEnd();
-      const e = await findEntry('/x2');
+      const dlg = await confirmDialog();
+      const info = await confirmDialogInfo(dlg);
+      check(info.title === '把 1 个条目移到「工作」？', '虚拟滚动条目拖到 Space 图标同样弹确认');
+      await clickConfirm(dlg, true);
       const workDefault = await defaultGroupOf(workId);
-      check(e.spaceId === workId && e.groupId === workDefault.id, '虚拟滚动：条目 x2 原生拖到「工作」图标 → 进「工作」默认分组');
-      check((await spaceHeader()) === '合并测试', '虚拟滚动拖到 Space 图标后当前视图仍是「合并测试」');
+      await waitFor(async () => {
+        const e = await findEntry('/k3');
+        return e.spaceId === workId && e.groupId === workDefault.id;
+      }, { label: '虚拟滚动 k3 移到工作' });
+      check(true, '虚拟滚动：k3 原生拖到「工作」图标 → 进「工作」默认分组');
+      const toast = toastWith('已移到「工作」');
+      await toast.waitFor({ state: 'visible', timeout: 4000 });
+      check(await toast.getByRole('button', { name: '撤销', exact: true }).isVisible(), '虚拟滚动跨 Space 移动 toast 带「撤销」');
+      await clearToasts();
+      await sleep(300);
     }
     await setSettings({ virtualList: false });
-    await sleep(800);
+    await sleep(900);
   }
 
-  section('5. 拖拽：Space 拖到 Space 中间确认 = 转为分组（预选目标）');
+  section('5. 拖拽：Space 拖到 Space 中间确认 = 转为分组；撤销恢复源 Space');
   {
-    // 用拖拽阶段新建的「跨组目标」当源 Space，拖到「默认」中间，确认转换
     const src = await spaceBox(crossSpaceId);
     const dst = await spaceBox(defaultSpace.id);
     await nativeStart(src);
@@ -1581,7 +2051,7 @@ try {
     const drops = await dropAttrs('[data-space-drop]');
     check(drops.some((d) => d.row === defaultSpace.id && d.drop === 'merge'), '拖「跨组目标」到「默认」中间时高亮 data-space-drop=merge');
     await nativeEnd();
-    check(await dialog().isVisible(), '松开后打开转分组对话框');
+    await dialog().waitFor({ state: 'visible', timeout: 3000 });
     const target = (await dialog().getByRole('combobox', { name: '目标 Space', exact: true }).innerText()).trim();
     check(target.includes('默认') && (await dialog().innerText()).includes('跨组目标'), `预选目标「默认」、源 Space「跨组目标」（${target.replace(/\s+/g, ' ')}）`);
     await dialog().getByRole('button', { name: '转换' }).click();
@@ -1590,18 +2060,30 @@ try {
     const after = await data();
     const gConv = after.groups.find((g) => g.spaceId === defaultSpace.id && g.name === '跨组目标');
     check(!!gConv, '「默认」里出现「跨组目标」分组');
-    const tAfter = after.entries.filter((e) => ['/t1', '/k3', '/x3'].some((p) => e.url === base + p));
-    check(tAfter.length === 3 && tAfter.every((e) => e.spaceId === defaultSpace.id && e.groupId === gConv?.id), '跨组目标的条目都并入「默认 / 跨组目标」');
-    const toast = panel.locator('[data-sonner-toast]').filter({ hasText: '已将「跨组目标」转为「默认」里的分组' });
+    const tAfter = after.entries.find((e) => e.url === base + '/t1');
+    check(tAfter.spaceId === defaultSpace.id && tAfter.groupId === gConv?.id, '跨组目标的条目 t1 并入「默认 / 跨组目标」');
+    const toast = toastWith('已将「跨组目标」转为「默认」里的分组');
     await toast.waitFor({ state: 'visible', timeout: 4000 });
-    check(await toast.getByRole('button', { name: '前往' }).isVisible(), '转换完成提示带「前往」');
+    check(
+      (await toast.getByRole('button', { name: '撤销', exact: true }).isVisible()) && (await toast.getByRole('button', { name: '前往', exact: true }).isVisible()),
+      '转分组完成 toast 带「撤销」和「前往」',
+    );
+    await toast.getByRole('button', { name: '撤销', exact: true }).click();
+    await waitFor(async () => (await spacesData()).some((s) => s.name === '跨组目标'), { label: '撤销后跨组目标恢复' });
+    const restored = await data();
+    const srcSpace = restored.spaces.find((s) => s.name === '跨组目标');
+    const tGroup = restored.groups.find((g) => g.spaceId === srcSpace.id && g.name === '目标组');
+    const t1 = restored.entries.find((e) => e.url === base + '/t1');
+    check(!!srcSpace && !!tGroup && t1.spaceId === srcSpace.id && t1.groupId === tGroup.id, '点「撤销」：跨组目标 Space 和它的目标组 / t1 恢复');
+    check(!restored.groups.some((g) => g.spaceId === defaultSpace.id && g.name === '跨组目标'), '撤销后「默认」里新建的「跨组目标」分组被删除');
+    check((await spaceHeader()) === '合并测试', '撤销转分组后当前视图仍是「合并测试」（源不是当前 Space，不强制切换）');
     await clearToasts();
     await setSettings({ spaceBarLabel: 'name' });
-    await sleep(400);
+    await sleep(450);
     await cmd('switchSpace', normalWin, defaultSpace.id, { activate: false });
     await waitSpace('默认');
     await sleep(600);
-    check((await panel.getByText('跨组目标', { exact: true }).count()) > 0, '回到「默认」列表能看到新分组「跨组目标」');
+    check((await spaceHeader()) === '默认' && (await panel.locator('div[title^="页面 t1"]').count()) === 0, '回到「默认」列表：没有 t1 条目（撤销后没有留下「跨组目标」分组）');
   }
 
   // ======================================================================
@@ -1735,24 +2217,47 @@ try {
   section('10. 定位当前标签页：切 Space、展开折叠分组、滚动到当前条目');
   let locAId = '';
   let locBId = '';
+  let aGroupId = '';
   let bGroupId = '';
-  let b16Id = '';
+  let b30Id = '';
   {
-    // 准备：定位A（1 条）、定位B（B组 16 条；最后一条 loc-b16 是当前激活标签，且分组先折叠）
+    // 准备：定位A（A组 17 条，可滚动）、定位B（B组 30 条，明显溢出；最后一条 loc-b30 是当前激活标签，且分组先折叠）
     locAId = await cmd('createSpace', '定位A', '🧭');
     locBId = await cmd('createSpace', '定位B', '📍');
-    const aDefault = await defaultGroupOf(locAId);
+    aGroupId = await cmd('createGroup', locAId, 'A组');
     bGroupId = await cmd('createGroup', locBId, 'B组');
-    const locPages = ['/loc-a1', ...Array.from({ length: 16 }, (_, i) => `/loc-b${i + 1}`)];
+    const locPages = ['/loc-a1', ...Array.from({ length: 30 }, (_, i) => `/loc-b${i + 1}`)];
     const lt = await openTabs(locPages);
-    await moveEntryToGroup(lt['/loc-a1'].id, aDefault.id);
-    for (let i = 1; i <= 16; i++) await moveEntryToGroup(lt[`/loc-b${i}`].id, bGroupId);
+    await moveEntryToGroup(lt['/loc-a1'].id, aGroupId);
+    for (let i = 1; i <= 30; i++) await moveEntryToGroup(lt[`/loc-b${i}`].id, bGroupId);
+    // 把现有的一些已打开条目也搬进「定位A / A组」，让定位A 的列表也可滚动（验证手动切 Space 后回到顶部）
+    const dupDelta = (await entriesData()).find((e) => e.url === `${base}/delta` && e.id !== ids.delta);
+    const newTabEntry = (await entriesData()).find((e) => e.url.startsWith('chrome://newtab'));
+    const extraIds = [
+      ids.alpha,
+      ids.refresh,
+      ids.delta,
+      ids.epsilon,
+      ids['restore-a'],
+      ids['restore-b'],
+      ids.gamma,
+      ids.zeta,
+      ids.eta,
+      ids.theta,
+      ids.beta,
+      dupDelta?.id,
+      newTabEntry?.id,
+      (await findEntry('/x1'))?.id,
+      (await findEntry('/x2'))?.id,
+      (await findEntry('/x3'))?.id,
+    ].filter(Boolean);
+    for (const id of extraIds) await moveEntryToGroup(id, aGroupId);
     await sleep(700);
-    b16Id = lt['/loc-b16'].id;
-    const rawB16 = (await idbAll('entries')).find((e) => e.id === b16Id);
-    // 折叠目标分组 → 把当前激活标签设成 loc-b16 → 侧边栏切到定位A（列表里没有定位B的条目）
+    b30Id = lt['/loc-b30'].id;
+    const rawB30 = (await idbAll('entries')).find((e) => e.id === b30Id);
+    // 折叠目标分组 → 把当前激活标签设成 loc-b30 → 侧边栏切到定位A（列表里没有定位B的条目）
     await cmd('updateGroup', bGroupId, { collapsed: true });
-    await panel.evaluate((tabId) => chrome.tabs.update(tabId, { active: true }), rawB16.tabId);
+    await panel.evaluate((tabId) => chrome.tabs.update(tabId, { active: true }), rawB30.tabId);
     await sleep(650);
     await cmd('switchSpace', normalWin, locAId, { activate: false });
     await waitSpace('定位A');
@@ -1760,8 +2265,8 @@ try {
     const activeTab = (await tabsInNormalWindow()).find((t) => t.active);
     check(
       (await panel.getByText('页面 loc-a1', { exact: true }).isVisible()) &&
-        (await panel.getByText('页面 loc-b16', { exact: true }).count()) === 0 &&
-        activeTab?.url.endsWith('/loc-b16') &&
+        (await panel.getByText('页面 loc-b30', { exact: true }).count()) === 0 &&
+        activeTab?.url.endsWith('/loc-b30') &&
         (await panel.locator('button[aria-label^="定位B"]').count()) > 0,
       '准备：当前激活标签属于「定位B」的折叠 B组，侧边栏却停在「定位A」（列表里没有 B 的条目）',
     );
@@ -1774,31 +2279,31 @@ try {
     check((await spaceHeader()) === '定位B', '点定位按钮：侧边栏视图切到当前标签所在的 Space「定位B」');
     await waitFor(
       async () => {
-        const info = await entryRowInfo('页面 loc-b16');
+        const info = await entryRowInfo('页面 loc-b30');
         return info.found && info.inView;
       },
       { label: '定位后目标条目滚动到列表可视区', timeout: 6000 },
     );
-    const b16 = await entryRowInfo('页面 loc-b16');
-    check(b16.found && b16.inView, `目标条目 loc-b16 在列表可视区内（row y=${b16.rowTop}–${b16.rowBottom}，列表 y=${b16.scTop}–${b16.scBottom}）`);
+    const b30 = await entryRowInfo('页面 loc-b30');
+    check(b30.found && b30.inView, `目标条目 loc-b30 在列表可视区内（row y=${b30.rowTop}–${b30.rowBottom}，列表 y=${b30.scTop}–${b30.scBottom}）`);
     check(
-      b16.scrollTop > 0 && (b16.scrollHeight ?? 0) > (b16.scHeight ?? 0),
-      `列表确实滚动了（scrollTop=${b16.scrollTop}，内容高 ${b16.scrollHeight} > 可视 ${b16.scHeight}）`,
+      b30.scrollTop > 0 && (b30.scrollHeight ?? 0) > (b30.scHeight ?? 0),
+      `列表确实滚动了（scrollTop=${b30.scrollTop}，内容高 ${b30.scrollHeight} > 可视 ${b30.scHeight}）`,
     );
     const expanded = await panel.locator('button[aria-expanded]').filter({ hasText: 'B组' }).getAttribute('aria-expanded');
     check(expanded === 'true', '折叠的 B组 自动展开（aria-expanded=true）');
     const bOrder = (await rows()).filter((r) => r.url.startsWith(base + '/loc-b')).map((r) => r.title);
     check(
-      bOrder.join(',') === Array.from({ length: 16 }, (_, i) => `页面 loc-b${i + 1}`).join(','),
+      bOrder.join(',') === Array.from({ length: 30 }, (_, i) => `页面 loc-b${i + 1}`).join(','),
       `定位滚动不改变条目顺序（${bOrder.slice(0, 2).join(' / ')} … ${bOrder.slice(-2).join(' / ')}）`,
     );
     const activeTab = (await tabsInNormalWindow()).find((t) => t.active);
-    const rawNow = (await idbAll('entries')).find((e) => e.id === b16Id);
+    const rawNow = (await idbAll('entries')).find((e) => e.id === b30Id);
     check(
-      activeTab?.url.endsWith('/loc-b16') && rawNow.tabId === activeTab.id,
-      'Chrome 当前激活标签仍是 loc-b16（条目绑定未变、未被错误切走或关闭）',
+      activeTab?.url.endsWith('/loc-b30') && rawNow.tabId === activeTab.id,
+      'Chrome 当前激活标签仍是 loc-b30（条目绑定未变、未被错误切走或关闭）',
     );
-    check((await tabsInNormalWindow()).filter((t) => t.url.endsWith('/loc-b16')).length === 1, '窗口里仍只有 1 个 /loc-b16 标签（没有多开/误关）');
+    check((await tabsInNormalWindow()).filter((t) => t.url.endsWith('/loc-b30')).length === 1, '窗口里仍只有 1 个 /loc-b30 标签（没有多开/误关）');
     await panel.mouse.move(5, 12);
     await sleep(300);
     await panel.screenshot({ path: 'e2e/ui-locate-current.png' });
@@ -1821,7 +2326,7 @@ try {
     await waitSpace('定位B');
     await waitFor(
       async () => {
-        const info = await entryRowInfo('页面 loc-b16');
+        const info = await entryRowInfo('页面 loc-b30');
         return info.found && info.inView;
       },
       { label: '主菜单定位后目标条目可见', timeout: 6000 },
@@ -1830,8 +2335,8 @@ try {
       (await spaceHeader()) === '定位B' && (await q.inputValue()) === '' && (await panel.locator('[data-search-kind]').count()) === 0,
       '从主菜单定位：切到定位B、清空搜索并回到列表视图',
     );
-    check((await entryRowInfo('页面 loc-b16')).inView, '主菜单定位后目标条目在列表可视区');
-    check((await tabsInNormalWindow()).find((t) => t.active)?.url.endsWith('/loc-b16'), '主菜单定位后 Chrome 激活标签仍是 loc-b16');
+    check((await entryRowInfo('页面 loc-b30')).inView, '主菜单定位后目标条目在列表可视区');
+    check((await tabsInNormalWindow()).find((t) => t.active)?.url.endsWith('/loc-b30'), '主菜单定位后 Chrome 激活标签仍是 loc-b30');
   }
 
   section('10. 定位当前标签页：在「最近移除」视图 /「只看已打开」下定位');
@@ -1849,14 +2354,14 @@ try {
     await waitSpace('定位B');
     await waitFor(
       async () => {
-        const info = await entryRowInfo('页面 loc-b16');
+        const info = await entryRowInfo('页面 loc-b30');
         return info.found && info.inView;
       },
       { label: '最近移除视图定位后回到列表', timeout: 6000 },
     );
     check(
-      (await panel.getByRole('button', { name: '返回', exact: true }).count()) === 0 && (await entryRowInfo('页面 loc-b16')).inView,
-      '在「最近移除」视图点定位：回到列表并定位到 loc-b16',
+      (await panel.getByRole('button', { name: '返回', exact: true }).count()) === 0 && (await entryRowInfo('页面 loc-b30')).inView,
+      '在「最近移除」视图点定位：回到列表并定位到 loc-b30',
     );
 
     // 只看已打开
@@ -1870,19 +2375,71 @@ try {
     await waitSpace('定位B');
     await waitFor(
       async () => {
-        const info = await entryRowInfo('页面 loc-b16');
+        const info = await entryRowInfo('页面 loc-b30');
         return info.found && info.inView;
       },
       { label: '只看已打开时定位到当前条目', timeout: 6000 },
     );
     check(
-      (await panel.getByText('页面 loc-b16', { exact: true }).isVisible()) &&
+      (await panel.getByText('页面 loc-b30', { exact: true }).isVisible()) &&
         (await panel.locator('button[aria-expanded]').filter({ hasText: 'B组' }).getAttribute('aria-expanded')) === 'true',
       '「只看已打开」下定位：当前条目（已打开）可见、折叠分组展开',
     );
     await panel.getByRole('button', { name: '显示全部', exact: true }).click();
     await sleep(400);
     check(await panel.getByRole('button', { name: '只看已打开', exact: true }).isVisible(), '恢复「显示全部」');
+  }
+
+  section('10. 切换 Space 不切标签、不自动聚焦（回到顶部）；同 Space 切标签仍自动滚动');
+  {
+    // 此时在「定位B」：刚刚定位滚动到底部、当前激活 b30。
+    // keep 模式手动切到「定位A」：只切换侧边栏，不能激活定位A里的标签，Chrome 激活标签仍是 loc-b30。
+    await panel.locator('[data-testid="space-bar"] button[aria-label^="定位A"]').click();
+    await waitSpace('定位A');
+    await sleep(700);
+    const activeOnA = (await tabsInNormalWindow()).find((t) => t.active);
+    check(
+      activeOnA?.url.endsWith('/loc-b30'),
+      `keep 模式手动切到定位A后，Chrome 激活标签仍是原来的 loc-b30（只切换侧边栏，不会激活目标 Space 的标签；当前 ${activeOnA?.url}）`,
+    );
+    const aScroll = await listScroll('bottom');
+    await sleep(200);
+    check(!!aScroll && aScroll.scrollTop > 0, `手动切到定位A后把列表滚到底（scrollTop=${aScroll?.scrollTop}，内容高 ${aScroll?.scrollHeight} > 可视 ${aScroll?.clientHeight}）`);
+    // 手动切到定位B：同样不激活定位B的标签（active 仍是 b30）；列表回到顶部，不自动滚到当前激活的 loc-b30（高亮仍在但不可见）
+    await panel.locator('[data-testid="space-bar"] button[aria-label^="定位B"]').click();
+    await waitSpace('定位B');
+    await sleep(800);
+    const bScroll = await listScroll();
+    const b30 = await entryRowInfo('页面 loc-b30');
+    const activeTab = (await tabsInNormalWindow()).find((t) => t.active);
+    const b30Active = await panel.locator('div[title^="页面 loc-b30"]').getAttribute('data-active');
+    check(activeTab?.url.endsWith('/loc-b30'), '手动切到定位B后 Chrome 激活标签仍是 loc-b30（keep 模式不切标签）');
+    check(bScroll?.scrollTop === 0, `手动切 Space 后列表回到顶部（scrollTop=${bScroll?.scrollTop}）`);
+    check(
+      b30.found && !b30.inView && b30.rowBottom > b30.scBottom && b30Active !== null,
+      `当前条目 loc-b30 高亮仍在但不在可视区（row y=${b30.rowTop}–${b30.rowBottom}，列表底 ${b30.scBottom}）`,
+    );
+    check((await panel.locator('button[aria-expanded]').filter({ hasText: 'B组' }).getAttribute('aria-expanded')) === 'true', 'B组 仍是展开状态');
+    await panel.mouse.move(5, 12);
+    await sleep(250);
+    await panel.screenshot({ path: 'e2e/ui-space-switch-top.png' });
+    console.log('截图：e2e/ui-space-switch-top.png');
+    // 同一 Space 内切标签（距上次切 Space 已超过 800ms）仍自动滚到当前条目：激活 loc-b28（靠近底部）
+    const b28Id = (await findEntry('/loc-b28')).id;
+    const rawB28 = (await idbAll('entries')).find((e) => e.id === b28Id);
+    await sleep(350);
+    await panel.evaluate((tabId) => chrome.tabs.update(tabId, { active: true }), rawB28.tabId);
+    await waitFor(async () => {
+      const info = await entryRowInfo('页面 loc-b28');
+      return info.found && info.inView;
+    }, { label: '同 Space 内切标签后自动滚动到当前条目', timeout: 5000 });
+    const b28 = await entryRowInfo('页面 loc-b28');
+    const scrollAfter = await listScroll();
+    const activeNow = (await tabsInNormalWindow()).find((t) => t.active);
+    check(activeNow?.url.endsWith('/loc-b28'), 'Chrome 激活标签切到 loc-b28');
+    check(b28.inView && (scrollAfter?.scrollTop ?? 0) > 0, `同 Space 内切标签自动滚到 loc-b28（scrollTop=${scrollAfter?.scrollTop}，row y=${b28.rowTop}–${b28.rowBottom}）`);
+    check((await panel.locator('div[title^="页面 loc-b28"]').getAttribute('data-active')) !== null, 'loc-b28 成为高亮行');
+    await sleep(250);
   }
 
   section('10. 定位当前标签页：找不到对应条目时提示');

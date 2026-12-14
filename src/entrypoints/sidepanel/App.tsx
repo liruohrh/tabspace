@@ -79,6 +79,9 @@ export function App() {
   // ---- 数据 ----
   const data = useSpaceData(windowId, settings, searching);
   const { spaces, spaceId, space, groups, rawGroups, entries, allGroups } = data;
+  // close 模式切换 Space 时会激活目标 Space 的最近标签（keep 模式不会）；不要因此自动滚到当前条目
+  const prevSpaceIdRef = useRef(spaceId);
+  const spaceChangedAtRef = useRef(0);
   const sleepSoon = useSleepSoon({ settings, entries, groups: rawGroups, space, activeTabId });
   const dupAsks = useBackgroundAsks(data.asks, settings, windowId, dialogs);
 
@@ -231,8 +234,23 @@ export function App() {
     if (next) void actions.switchSpace(next.id);
   });
 
-  // 激活的标签滚动到可见
+  // 切换 Space：回到列表顶部，不自动聚焦（滚动到）目标 Space 的当前条目
   useEffect(() => {
+    if (prevSpaceIdRef.current === spaceId) return;
+    // 首次从空数据加载出当前 Space 不算“切换 Space”
+    if (!prevSpaceIdRef.current) {
+      prevSpaceIdRef.current = spaceId;
+      return;
+    }
+    prevSpaceIdRef.current = spaceId;
+    // keep 模式切 Space 不会激活目标标签；只有 close 模式（或设置尚未落盘的首次切换）会顺带激活，才需要压掉自动滚动
+    if (settings?.spaceSwitchMode !== 'keep') spaceChangedAtRef.current = Date.now();
+    if (!locateTarget) listRef.current?.scrollToTop();
+  }, [spaceId, locateTarget, settings?.spaceSwitchMode]);
+
+  // 同一 Space 内切换激活标签时，把当前条目滚动到可见；切 Space 顺带激活的标签不滚（由上面的 effect / 定位按钮负责）
+  useEffect(() => {
+    if (Date.now() - spaceChangedAtRef.current < 800) return;
     const e = entries.find((x) => x.tabId === activeTabId);
     if (e) listRef.current?.scrollToEntry(e.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -255,10 +273,11 @@ export function App() {
           onEdit={(s) => actions.editSpace(s)}
           onMenu={menus.spaceMenu}
           onDropEntries={(ids, sid) => {
-            actions.moveToSpace(ids, sid);
-            sel.clear();
+            void actions.moveToSpace(ids, sid).then((ok) => {
+              if (ok) sel.clear();
+            });
           }}
-          onDropGroupToSpace={(gid, sid) => actions.moveGroupToSpace(gid, sid)}
+          onDropGroupToSpace={(gid, sid) => void actions.moveGroupToSpace(gid, sid)}
           onConvertSpaceToSpace={(fromId, toId) => {
             const src = spaces.find((s) => s.id === fromId);
             if (src && fromId !== toId) actions.convertSpace(src, toId);
@@ -266,7 +285,17 @@ export function App() {
           onHoverSpace={(sid) => actions.hoverSwitchSpace(sid)}
           onReorder={(id, before) => {
             if (settings.spaceSort !== 'custom') return;
-            void guard(() => call('reorderSpace', id, before));
+            void guard(async () => {
+              const old = await db.spaces.toArray();
+              await call('reorderSpace', id, before);
+              const now = await db.spaces.get(id);
+              const prev = old.find((s) => s.id === id);
+              if (prev && now && prev.order !== now.order) {
+                toast(t.spaceOrderChanged, {
+                  action: { label: t.undo, onClick: () => void guard(() => call('applyUndo', { spaces: old })) },
+                });
+              }
+            });
           }}
           canReorder={settings.spaceSort === 'custom'}
           layout={settings.spaceBarLayout}
@@ -373,19 +402,30 @@ export function App() {
                   const from = new Set(ids.map((id) => entries.find((e) => e.id === id)?.groupId));
                   const crossGroup = !(from.size === 1 && from.has(gid));
                   if (settings.entrySort !== 'custom' && !crossGroup) return;
-                  actions.moveEntries(ids, gid, settings.entrySort === 'custom' ? before : null);
-                  sel.clear();
+                  void actions.moveEntries(ids, gid, settings.entrySort === 'custom' ? before : null).then((ok) => {
+                    if (ok) sel.clear();
+                  });
                 }}
                 onDropGroup={(gid, before) => {
                   if (settings.groupSort !== 'custom') return;
-                  void guard(() => call('reorderGroup', gid, before));
+                  void guard(async () => {
+                    const old = await db.groups.get(gid);
+                    await call('reorderGroup', gid, before);
+                    const now = await db.groups.get(gid);
+                    if (old && now && old.order !== now.order) {
+                      toast(t.groupOrderChanged, {
+                        action: { label: t.undo, onClick: () => void guard(() => call('applyUndo', { groups: [old] })) },
+                      });
+                    }
+                  });
                 }}
                 onDropToSpace={(ids, sid) => {
-                  actions.moveToSpace(ids, sid);
-                  sel.clear();
+                  void actions.moveToSpace(ids, sid).then((ok) => {
+                    if (ok) sel.clear();
+                  });
                 }}
-                onDropGroupToSpace={(gid, sid) => actions.moveGroupToSpace(gid, sid)}
-                onMergeGroup={(src, tgt) => actions.mergeGroup(src, tgt)}
+                onDropGroupToSpace={(gid, sid) => void actions.moveGroupToSpace(gid, sid)}
+                onMergeGroup={(src, tgt) => void actions.mergeGroup(src, tgt)}
               />
             )}
         </motion.div>

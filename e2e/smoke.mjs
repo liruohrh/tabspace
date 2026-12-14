@@ -52,6 +52,7 @@ try {
   const findEntry = async (frag) => (await data()).entries.find((e) => e.url.includes(frag));
   const groupKind = async (e) => (await data()).groups.find((g) => g.id === e.groupId)?.kind;
   const liveUrls = () => ctl.evaluate(() => chrome.tabs.query({}).then((ts) => ts.map((t) => t.url || t.pendingUrl)));
+  const activeUrl = () => ctl.evaluate(() => chrome.tabs.query({}).then((ts) => ts.find((t) => t.active)?.url || ''));
   const winId = await sw.evaluate(() => chrome.windows.getAll({ windowTypes: ['normal'] }).then((ws) => ws[0].id));
 
   // 1. 新开的标签进临时区
@@ -101,9 +102,11 @@ try {
   const urlsAfter = await liveUrls();
   check(!urlsAfter.some((u) => u.endsWith('/a')), '切换 Space 后旧 Space 的标签被关闭');
   check((await findEntry('/a'))?.wasOpen === true, '旧 Space 条目记住了“切走前开着”');
+  check((await activeUrl()).startsWith('chrome://newtab'), 'close 模式切换 Space 会激活目标 Space 的标签（空 Space 新开一个）');
   await cmd('switchSpace', winId, first.id);
   await sleep(1200);
   check((await liveUrls()).some((u) => u.endsWith('/a')), '切回后自动恢复');
+  check((await activeUrl()).endsWith('/a'), 'close 模式切回后激活目标 Space 最近使用的标签');
 
   // 6. 休眠：正式版 Chrome 下测试；Playwright 自带的 Chromium 构建调用 tabs.discard 会崩溃，跳过
   if (canDiscard) {

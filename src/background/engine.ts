@@ -18,6 +18,7 @@ import {
 import { type ReclaimExplain, type ReclaimInput, canDiscard, explainReclaim, externalCloseAction, isTrivialUrl, keepTargetGroup, urlKey } from '../core/policy';
 import { type Candidate, inferWindowSpace, matchTabs } from '../core/reconcile';
 import type { Settings } from '../core/settings';
+import type { UndoPatch } from '../core/undo';
 
 type Tab = chrome.tabs.Tab;
 
@@ -1333,6 +1334,59 @@ export class Engine {
     });
   }
 
+  /**
+   * 撤销一次移动 / 合并 / 转分组：界面在操作前拍下原记录，撤销时把原记录写回、删掉新建的分组 / Space。
+   * 只恢复快照里涉及的记录：条目、分组、Space、窗口视图和 meta；已打开的标签保持绑定，随后重新同步标签顺序。
+   */
+  async applyUndo(patch: UndoPatch) {
+    if (!patch || typeof patch !== 'object') return;
+    // 快照到撤销之间标签 / 窗口可能已经变了：绑定仍存活的标签才写回，已关闭的不要留下失效 tabId；
+    // 快照之后才打开的标签则保留当前绑定，避免撤销把已开的标签变成孤儿。
+    const liveTabs = new Map((await this.c.tabs.query({})).filter((t) => t.id !== undefined).map((t) => [t.id!, t]));
+    const liveWindows = new Set((await this.c.windows.getAll()).map((w) => w.id).filter((id): id is number => id !== undefined));
+    const currentEntries = new Map(
+      (await this.db.entries.bulkGet(patch.entries?.map((e) => e.id) ?? [])).filter((e): e is Entry => !!e).map((e) => [e.id, e]),
+    );
+    const restoreEntries = patch.entries?.map((e) => {
+      const current = currentEntries.get(e.id);
+      const snapTab = e.tabId !== NO_TAB ? liveTabs.get(e.tabId) : undefined;
+      const curTab = current && current.tabId !== NO_TAB ? liveTabs.get(current.tabId) : undefined;
+      const tab = snapTab ?? curTab;
+      if (!tab) return { ...e, tabId: NO_TAB, windowId: NO_TAB, discarded: false, audible: false };
+      return { ...e, tabId: tab.id!, windowId: tab.windowId, discarded: !!tab.discarded, audible: !!tab.audible };
+    });
+    const restoreWindows = patch.windows?.filter((w) => liveWindows.has(w.windowId));
+    await this.db.transaction('rw', [this.db.spaces, this.db.groups, this.db.entries, this.db.windows, this.db.meta], async () => {
+      if (patch.deleteEntries?.length) await this.db.entries.bulkDelete(patch.deleteEntries);
+      if (patch.deleteGroups?.length) await this.db.groups.bulkDelete(patch.deleteGroups);
+      if (patch.deleteSpaces?.length) await this.db.spaces.bulkDelete(patch.deleteSpaces);
+      if (patch.spaces?.length) await this.db.spaces.bulkPut(patch.spaces);
+      if (patch.groups?.length) await this.db.groups.bulkPut(patch.groups);
+      if (restoreEntries?.length) await this.db.entries.bulkPut(restoreEntries);
+      if (restoreWindows?.length) await this.db.windows.bulkPut(restoreWindows);
+      for (const [key, value] of Object.entries(patch.meta ?? {})) {
+        if (value === null || value === undefined) await this.db.meta.delete(key);
+        else await setMeta(key, value, this.db);
+      }
+      for (const key of patch.deleteMeta ?? []) await this.db.meta.delete(key);
+    });
+    const windows = new Set<number>();
+    for (const e of restoreEntries ?? []) if (isOpen(e)) windows.add(e.windowId);
+    for (const w of restoreWindows ?? []) windows.add(w.windowId);
+    // 分组顺序 / Space 顺序也可能被恢复：同步这些 Space 里已打开的标签
+    if (patch.groups?.length || patch.spaces?.length) {
+      for (const e of await this.db.entries.toArray()) if (isOpen(e)) windows.add(e.windowId);
+    }
+    windows.forEach((w) => this.requestOrderSync(w));
+    await this.log('info', 'cmd', '撤销上一次操作', {
+      entries: patch.entries?.length ?? 0,
+      groups: patch.groups?.length ?? 0,
+      spaces: patch.spaces?.length ?? 0,
+      deleteGroups: patch.deleteGroups?.length ?? 0,
+      deleteSpaces: patch.deleteSpaces?.length ?? 0,
+    });
+  }
+
   async setKeepAlive(kind: 'entry' | 'group' | 'space', ids: string[], value: boolean) {
     const table = kind === 'entry' ? this.db.entries : kind === 'group' ? this.db.groups : this.db.spaces;
     await (table as typeof this.db.groups).bulkUpdate(ids.map((id) => ({ key: id, changes: { keepAlive: value } })));
@@ -1799,11 +1853,11 @@ export class Engine {
 
   /**
    * 在窗口里切换 Space。
-   * close 模式：关闭本窗口内不属于新 Space 的标签（记 wasOpen），恢复新 Space 上次开着的条目（休眠）。
-   * keep 模式：只切换视图，激活新 Space 在本窗口最近使用的标签。
+   * close 模式：关闭本窗口内不属于新 Space 的标签（记 wasOpen），恢复新 Space 上次开着的条目（休眠），并激活目标 Space 最近使用的标签。
+   * keep 模式：只切换侧边栏视图，不关闭、不激活任何标签；当前激活标签可以仍属于别的 Space（由 spaceSwitchMode 决定）。
    */
   async switchSpace(windowId: number, spaceId: string, opts: { activate?: boolean } = {}) {
-    // activate=false：调用方是「固定标签页」界面，切换后应留在界面里，不把用户带到别的标签
+    // activate=false：调用方是「固定标签页」界面，close 模式下切换后不激活内容标签、留在界面里；keep 模式始终不激活标签
     const activate = opts.activate ?? true;
     const s = await this.getSettings();
     const old = await this.viewSpaceId(windowId);
@@ -1811,13 +1865,12 @@ export class Engine {
     await this.setView(windowId, spaceId);
     await this.db.spaces.update(spaceId, { lastUsedAt: this.now() });
     const newName = (await this.db.spaces.get(spaceId))?.name;
-    await this.log('info', 'space', `窗口 ${windowId} 切换到 Space「${newName}」（${s.spaceSwitchMode === 'close' ? '关闭旧标签' : '只切换视图'}）`);
+    await this.log('info', 'space', `窗口 ${windowId} 切换到 Space「${newName}」（${s.spaceSwitchMode === 'close' ? '关闭旧标签' : '只切换视图（不切标签）'}）`);
     const inWindow = (await this.db.entries.where('windowId').equals(windowId).toArray()).filter(isOpen);
     const mine = inWindow.filter((e) => e.spaceId === spaceId);
 
     if (s.spaceSwitchMode !== 'close') {
-      const recent = mine.sort((a, b) => b.lastActiveAt - a.lastActiveAt)[0];
-      if (recent && activate) await this.c.tabs.update(recent.tabId, { active: true });
+      // 保持打开：只切换侧边栏（设置文案承诺「只切换侧边栏」），当前 Chrome 标签保持不动
       return;
     }
 

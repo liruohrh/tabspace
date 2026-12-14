@@ -49,6 +49,9 @@ export const VirtualEntryList = forwardRef<EntryListHandle, EntryListProps>(func
       const i = rows.findIndex((r) => r.kind === 'group' && r.group.id === id);
       if (i >= 0) v.scrollToIndex(i, { align: 'auto' });
     },
+    scrollToTop() {
+      if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    },
   }));
 
   /** 条目放到某行之后时的 beforeEntryId（基于完整分组顺序，而不是过滤后的） */
@@ -68,7 +71,8 @@ export const VirtualEntryList = forwardRef<EntryListHandle, EntryListProps>(func
     if (d.type === 'entries') {
       e.preventDefault();
       e.dataTransfer.dropEffect = 'move';
-      setDrop({ key: row.key, pos: row.kind === 'entry' ? dropPos(e, false) : 'into', mode: 'entries' });
+      // 条目行 / 分组标题：上/下半区 = 放在前面 / 后面；空分组 = 放进该组
+      setDrop({ key: row.key, pos: row.kind === 'empty' ? 'into' : dropPos(e, false), mode: 'entries' });
     } else if (d.type === 'group') {
       // 拖到源分组自己的行上：不做任何事（不阻止默认，也就不会触发 drop）
       if (row.group.id === d.id) {
@@ -77,8 +81,8 @@ export const VirtualEntryList = forwardRef<EntryListHandle, EntryListProps>(func
       }
       e.preventDefault();
       e.dataTransfer.dropEffect = 'move';
-      // 同 Space 普通分组的标题行：上/中/下 = 排序前 / 合并 / 排序后；其余（条目行、空行、不同 Space、临时区、默认分组、自动排序）都合并进目标分组
-      setDrop({ key: row.key, pos: canOrderGroup(row, d.id, d.spaceId) ? dropPos(e, true) : 'into', mode: 'group' });
+      // 同 Space + 自动排序之外的普通分组标题行：上/下 = 排序前 / 后；其余（条目行、空行、不同 Space、临时区、默认分组、自动排序）合并进目标分组
+      setDrop({ key: row.key, pos: canOrderGroup(row, d.id, d.spaceId) ? dropPos(e, false) : 'into', mode: 'group' });
     }
   };
 
@@ -94,6 +98,11 @@ export const VirtualEntryList = forwardRef<EntryListHandle, EntryListProps>(func
         const before = pos === 'before' ? row.entry.id : afterId(row.entry);
         if (d.ids.includes(before ?? '')) return;
         p.onDropEntries(d.ids, row.group.id, before);
+      } else if (row.kind === 'group') {
+        // 分组标题上半 → 放到该组最前；下半 → 放到该组最后
+        const pos = dropPos(e, false);
+        const first = (byGroup.get(row.group.id) ?? []).find((x) => !d.ids.includes(x.id));
+        p.onDropEntries(d.ids, row.group.id, pos === 'before' ? (first?.id ?? null) : null);
       } else p.onDropEntries(d.ids, row.group.id, null);
       return;
     }
@@ -104,12 +113,8 @@ export const VirtualEntryList = forwardRef<EntryListHandle, EntryListProps>(func
       p.onMergeGroup(d.id, target.id);
       return;
     }
-    const pos = dropPos(e, true);
-    if (pos === 'into') {
-      p.onMergeGroup(d.id, target.id);
-      return;
-    }
-    // 同 Space 普通分组之间排序（保持原有 before/after 逻辑）
+    // 同 Space 普通分组标题行：上/下半区排序（整行都用于排序，不再在标题行上合并）
+    const pos = dropPos(e, false);
     const normals = p.groups.filter((g) => g.kind === 'normal' && g.id !== d.id);
     const i = normals.findIndex((g) => g.id === target.id);
     const before = pos === 'before' ? target.id : (normals[i + 1]?.id ?? null);

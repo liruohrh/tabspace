@@ -32,6 +32,7 @@ export const COMMANDS = [
   'resolveDuplicateAsk',
   'resolveStartupRestore',
   'dismissStartupRestore',
+  'applyUndo',
   'mergeDuplicates',
   'exportData',
   'importData',
