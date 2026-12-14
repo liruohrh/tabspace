@@ -2,14 +2,17 @@ import { DndContext, KeyboardSensor, PointerSensor, closestCenter, pointerWithin
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { motion } from 'motion/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { useDialogs } from '@/components/app/dialogs';
 import { type MenuAnchor, usePointMenu } from '@/components/app/point-menu';
 import { ease } from '@/components/motion/springs';
 import { Skeleton } from '@/components/ui/skeleton';
+import { db } from '@/core/db';
 import { call } from '@/core/messages';
 import type { SearchPick } from '@/core/search';
-import type { Entry, Group, Space } from '@/core/model';
+import { type Entry, type Group, type Space, NO_TAB, isOpen } from '@/core/model';
 import { useSettings } from '@/hooks/useSettings';
+import { t } from '@/i18n/zh';
 import { cn } from '@/lib/utils';
 import { guard, usePanelActions } from './actions';
 import { DupAsks } from './DupAsks';
@@ -63,6 +66,8 @@ export function App() {
   const [convertSpace, setConvertSpace] = useState<{ space: Space; targetSpaceId?: string } | null>(null);
   /** 右键 / 多选条打开的「移动…」搜索选择器 */
   const [movePicker, setMovePicker] = useState<{ ids: string[]; anchor: MenuAnchor } | null>(null);
+  /** 正在定位的条目：等它所在的 Space / 分组出现在列表后滚动到它 */
+  const [locateTarget, setLocateTarget] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<EntryListHandle>(null);
   const resultsRef = useRef<SearchPick[]>([]);
@@ -81,6 +86,41 @@ export function App() {
   const resetSearch = useCallback(() => setQuery(''), []);
   const openConvertSpace = useCallback((s: Space | null, targetSpaceId?: string) => setConvertSpace(s ? { space: s, targetSpaceId } : null), []);
   const openMovePicker = useCallback((ids: string[], anchor: MenuAnchor) => setMovePicker({ ids, anchor }), []);
+
+  /**
+   * 定位当前标签页：唤出它对应的条目（切到它所在的 Space、展开分组并滚动到条目）。
+   * - 侧边栏模式：当前激活的标签就是目标，必要时只切换侧边栏的 Space；
+   * - 固定标签页模式：停在界面标签上时，activeTabId 是最近一次的其他标签；openEntry 会切回那个标签。
+   * 当前激活的是 tabspace 界面标签且没有可追踪的内容标签时，退回本窗口最近使用的已打开条目。
+   */
+  const locateCurrentTab = useCallback(async () => {
+    if (windowId === null) return;
+    setView('list');
+    setQuery('');
+    const byTab = async (tabId: number | undefined) =>
+      tabId === undefined || tabId === NO_TAB ? undefined : db.entries.where('tabId').equals(tabId).first();
+    let entry = await byTab(activeTabId);
+    if (!entry) {
+      const [active] = await chrome.tabs.query({ active: true, windowId });
+      entry = await byTab(active?.id);
+    }
+    if (!entry) {
+      entry = (await db.entries.where('windowId').equals(windowId).toArray())
+        .filter(isOpen)
+        .sort((a, b) => b.lastActiveAt - a.lastActiveAt)[0];
+    }
+    if (!entry) {
+      toast(t.locateNotFound);
+      return;
+    }
+    const group = await db.groups.get(entry.groupId);
+    if (group?.collapsed) await guard(() => call('updateGroup', group.id, { collapsed: false }));
+    // openEntry 会激活对应标签，并把当前窗口视图切到它所在的 Space；已经激活时只是切 Space。
+    await guard(() => call('openEntry', entry.id, windowId));
+    setLocateTarget(entry.id);
+  }, [windowId, activeTabId]);
+  const locate = useCallback(() => void locateCurrentTab(), [locateCurrentTab]);
+
   const actions = usePanelActions({
     settings,
     windowId,
@@ -113,6 +153,7 @@ export function App() {
     onEntryAction,
     openMenu: menu.open,
     openMovePicker,
+    locateCurrentTab: locate,
     showRemoved: () => setView('removed'),
   });
   /** 搜索结果：Space 切过去；分组切到它所在的 Space、展开并滚过去；条目打开 */
@@ -147,6 +188,26 @@ export function App() {
     const timer = window.setTimeout(() => listRef.current?.scrollToGroup(id), 60);
     return () => clearTimeout(timer);
   }, [groups, spaceId, query, view]);
+
+  // 定位当前标签页：等它所在的 Space 切过来、折叠的分组展开后，把条目滚进可见区域
+  useEffect(() => {
+    if (!locateTarget || view !== 'list' || query) return;
+    const e = entries.find((x) => x.id === locateTarget);
+    if (!e) return;
+    const g = rawGroups.find((x) => x.id === e.groupId);
+    if (g?.collapsed) return;
+    const timer = window.setTimeout(() => {
+      listRef.current?.scrollToEntry(locateTarget);
+      setLocateTarget(null);
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [locateTarget, entries, rawGroups, view, query, spaceId]);
+  // 找不到 / 被过滤掉时别让定位目标一直挂着
+  useEffect(() => {
+    if (!locateTarget) return;
+    const timer = window.setTimeout(() => setLocateTarget(null), 3000);
+    return () => window.clearTimeout(timer);
+  }, [locateTarget]);
 
   const focusSearch = useCallback(() => {
     setView('list');
@@ -250,6 +311,7 @@ export function App() {
         onToggleAll={() => void call('setGroupsCollapsed', spaceId, rawGroups.some((g) => !g.collapsed))}
         onlyOpen={onlyOpen}
         onToggleOnlyOpen={() => setOnlyOpen((v) => !v)}
+        onLocate={locate}
       />
 
       <SelectionBar

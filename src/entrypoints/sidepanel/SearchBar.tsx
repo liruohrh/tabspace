@@ -1,4 +1,4 @@
-import { ChevronsDownUp, ChevronsUpDown, Eye, EyeOff, Search, X } from 'lucide-react';
+import { ChevronsDownUp, ChevronsUpDown, Eye, EyeOff, LocateFixed, Search, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { forwardRef } from 'react';
 import { IconButton } from '@/components/app/icon-button';
@@ -14,6 +14,8 @@ interface Props {
   onToggleAll(): void;
   onlyOpen: boolean;
   onToggleOnlyOpen(): void;
+  /** 定位当前标签页：切到它所在的 Space、展开分组并滚动到条目 */
+  onLocate(): void;
 }
 
 /** 搜索栏 + 「全部收起 / 展开」「只看已打开」 */
@@ -55,6 +57,9 @@ export const SearchBar = forwardRef<HTMLInputElement, Props>(function SearchBar(
       </IconButton>
       <IconButton label={p.onlyOpen ? t.showAll : t.onlyOpen} size="icon-sm" active={p.onlyOpen} onClick={p.onToggleOnlyOpen}>
         {p.onlyOpen ? <EyeOff /> : <Eye />}
+      </IconButton>
+      <IconButton label={t.locateCurrentTab} size="icon-sm" onClick={p.onLocate}>
+        <LocateFixed />
       </IconButton>
     </div>
   );

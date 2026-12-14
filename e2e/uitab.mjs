@@ -78,6 +78,87 @@ try {
   await sleep(600);
   check((await activeTitle()) === 'tabspace', '在固定标签页里切换 Space 后仍停留在界面标签');
 
+  // 定位当前标签页（固定标签页模式）：停在界面标签上时，切回最近一次内容标签，并把视图切到它所在的 Space、展开分组
+  {
+    const winId = await uiPage.evaluate(() => chrome.windows.getCurrent().then((w) => w.id));
+    const exp = await uiPage.evaluate(() => chrome.runtime.sendMessage({ kind: 'cmd', name: 'exportData', args: [] }));
+    const two = exp.value.entries.find((e) => e.url.endsWith('/two'));
+    await uiPage.evaluate(async (entryId) => {
+      const cmd = (name, ...args) => chrome.runtime.sendMessage({ kind: 'cmd', name, args }).then((r) => r.value);
+      const sid = await cmd('createSpace', '定位', '🧭');
+      const gid = await cmd('createGroup', sid, '定位组');
+      await cmd('moveEntries', [entryId], gid, null);
+      await cmd('updateGroup', gid, { collapsed: true });
+    }, two.id);
+    await sleep(700);
+    const twoTab = await uiPage.evaluate((w) => chrome.tabs.query({ windowId: w }).then((ts) => ts.find((t) => (t.url || '').endsWith('/two'))), winId);
+    // 先激活内容标签 two（界面标签的 activeTabId 会记住它），再回到界面标签
+    await uiPage.evaluate((tabId) => chrome.tabs.update(tabId, { active: true }), twoTab.id);
+    await sleep(650);
+    await uiPage.bringToFront();
+    await sleep(550);
+    // 视图切回 默认（此时界面标签在前台；activeTabId 仍是内容标签 two 的 tabId）
+    await uiPage.locator('button[aria-label^="默认"]').click();
+    await sleep(700);
+    // SpaceHeader 的 Space 名称用 BlurSwap 切换：过渡期间新旧两个 span 会同时在 DOM 里，等稳定到只剩一个再断言
+    const headerTexts = () => uiPage.evaluate(() => [...document.querySelectorAll('span[data-tip="双击编辑 Space"]')].map((e) => (e.textContent || '').trim()));
+    const waitHeader = async (name) => {
+      for (let i = 0; i < 40; i++) {
+        const arr = await headerTexts();
+        if (arr.length === 1 && arr[0] === name) return true;
+        await sleep(150);
+      }
+      return false;
+    };
+    let beforeOk = false;
+    for (let i = 0; i < 30; i++) {
+      if ((await waitHeader('默认')) && (await uiPage.getByText('页面 two', { exact: true }).count()) === 0) {
+        beforeOk = true;
+        break;
+      }
+      await sleep(150);
+    }
+    check(beforeOk, '准备：固定标签页模式停在界面标签，视图在「默认」，当前内容标签 two 在折叠的「定位 / 定位组」里');
+    await uiPage.locator('button[aria-label="定位当前标签页"]').click();
+    let activeAfter = null;
+    for (let i = 0; i < 30; i++) {
+      const t = await uiPage.evaluate(
+        (w) => chrome.tabs.query({ windowId: w, active: true }).then(([x]) => ({ id: x?.id, url: x?.url || x?.pendingUrl || '', title: x?.title })),
+        winId,
+      );
+      if ((t.url || '').endsWith('/two')) {
+        activeAfter = t;
+        break;
+      }
+      await sleep(150);
+    }
+    check(
+      !!activeAfter && !activeAfter.url.includes('sidepanel.html'),
+      `固定标签页模式点定位：Chrome 激活标签切回最近的内容标签 two（${activeAfter?.url || '未切换'}）`,
+    );
+    const afterOk = await waitHeader('定位');
+    let expanded = null;
+    for (let i = 0; i < 30; i++) {
+      expanded = await uiPage.locator('button[aria-expanded]').filter({ hasText: '定位组' }).getAttribute('aria-expanded').catch(() => null);
+      if (expanded === 'true') break;
+      await sleep(150);
+    }
+    check(afterOk && expanded === 'true', `定位后界面标签的视图切到「定位」，折叠的「定位组」展开（aria-expanded=${expanded}）`);
+    for (let i = 0; i < 20 && !(await uiPage.getByText('页面 two', { exact: true }).count()); i++) await sleep(150);
+    check((await uiPage.getByText('页面 two', { exact: true }).count()) > 0, '定位后界面标签列表里出现「页面 two」');
+    // 返回界面标签（像用户点回固定标签页）后，定位到的条目可见
+    await uiPage.bringToFront();
+    await sleep(800);
+    const activeBack = await uiPage.evaluate((w) => chrome.tabs.query({ windowId: w, active: true }).then(([x]) => ({ url: x?.url || '', pinned: !!x?.pinned })), winId);
+    check(activeBack.pinned && activeBack.url.includes('sidepanel.html'), '点回固定标签页后界面标签重新激活');
+    check(
+      (await uiPage.getByText('页面 two', { exact: true }).isVisible()) && (await uiPage.getByText('定位组', { exact: true }).isVisible()),
+      '回到界面标签后定位到的条目和展开的分组可见',
+    );
+    await uiPage.screenshot({ path: 'e2e/ui-locate-pinnedtab.png' });
+    console.log('截图：e2e/ui-locate-pinnedtab.png');
+  }
+
   // 切回纯侧边栏：界面标签被收掉
   await setMode('sidepanel');
   await sleep(800);

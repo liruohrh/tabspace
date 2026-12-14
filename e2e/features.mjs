@@ -204,6 +204,30 @@ try {
         }),
     );
 
+  /** 某条目行相对列表滚动容器的位置（验证「定位当前标签页」滚动到可见区域） */
+  const entryRowInfo = (titlePrefix) =>
+    panel.evaluate((prefix) => {
+      const row = [...document.querySelectorAll('div[title]')].find(
+        (el) => typeof el.className === 'string' && el.className.includes('group/e') && el.title.startsWith(prefix + '\n'),
+      );
+      if (!row) return { found: false };
+      let sc = row.parentElement;
+      while (sc && !['auto', 'scroll'].includes(getComputedStyle(sc).overflowY)) sc = sc.parentElement;
+      const r = row.getBoundingClientRect();
+      const sr = sc ? sc.getBoundingClientRect() : null;
+      return {
+        found: true,
+        inView: !!sr && r.top >= sr.top - 1 && r.bottom <= sr.bottom + 1,
+        scrollTop: Math.round(sc?.scrollTop ?? 0),
+        rowTop: Math.round(r.top),
+        rowBottom: Math.round(r.bottom),
+        scTop: sr ? Math.round(sr.top) : null,
+        scBottom: sr ? Math.round(sr.bottom) : null,
+        scHeight: sc?.clientHeight ?? null,
+        scrollHeight: sc?.scrollHeight ?? null,
+      };
+    }, titlePrefix);
+
   /** 右键某个元素弹出菜单；point-menu 在右键弹出后 250ms 内不接受选择（防误触），等过去再点 */
   const openMenuAt = async (locator) => {
     await locator.click({ button: 'right' });
@@ -1703,6 +1727,190 @@ try {
     check(await startupRow.isVisible(), '设置页「首次询问的选择」里有「重新打开浏览器时」');
     const shown = (await startupRow.getByRole('combobox').innerText()).trim();
     check(shown.includes('恢复上次打开的标签'), `设置页显示已保存的选择（${shown}）`);
+  }
+
+  // ======================================================================
+  // 10. 定位当前标签页
+  // ======================================================================
+  section('10. 定位当前标签页：切 Space、展开折叠分组、滚动到当前条目');
+  let locAId = '';
+  let locBId = '';
+  let bGroupId = '';
+  let b16Id = '';
+  {
+    // 准备：定位A（1 条）、定位B（B组 16 条；最后一条 loc-b16 是当前激活标签，且分组先折叠）
+    locAId = await cmd('createSpace', '定位A', '🧭');
+    locBId = await cmd('createSpace', '定位B', '📍');
+    const aDefault = await defaultGroupOf(locAId);
+    bGroupId = await cmd('createGroup', locBId, 'B组');
+    const locPages = ['/loc-a1', ...Array.from({ length: 16 }, (_, i) => `/loc-b${i + 1}`)];
+    const lt = await openTabs(locPages);
+    await moveEntryToGroup(lt['/loc-a1'].id, aDefault.id);
+    for (let i = 1; i <= 16; i++) await moveEntryToGroup(lt[`/loc-b${i}`].id, bGroupId);
+    await sleep(700);
+    b16Id = lt['/loc-b16'].id;
+    const rawB16 = (await idbAll('entries')).find((e) => e.id === b16Id);
+    // 折叠目标分组 → 把当前激活标签设成 loc-b16 → 侧边栏切到定位A（列表里没有定位B的条目）
+    await cmd('updateGroup', bGroupId, { collapsed: true });
+    await panel.evaluate((tabId) => chrome.tabs.update(tabId, { active: true }), rawB16.tabId);
+    await sleep(650);
+    await cmd('switchSpace', normalWin, locAId, { activate: false });
+    await waitSpace('定位A');
+    await sleep(650);
+    const activeTab = (await tabsInNormalWindow()).find((t) => t.active);
+    check(
+      (await panel.getByText('页面 loc-a1', { exact: true }).isVisible()) &&
+        (await panel.getByText('页面 loc-b16', { exact: true }).count()) === 0 &&
+        activeTab?.url.endsWith('/loc-b16') &&
+        (await panel.locator('button[aria-label^="定位B"]').count()) > 0,
+      '准备：当前激活标签属于「定位B」的折叠 B组，侧边栏却停在「定位A」（列表里没有 B 的条目）',
+    );
+  }
+  {
+    const locateBtn = panel.locator('button[aria-label="定位当前标签页"]');
+    check(await locateBtn.isVisible(), '搜索框右侧有 aria-label「定位当前标签页」的按钮');
+    await locateBtn.click();
+    await waitSpace('定位B');
+    check((await spaceHeader()) === '定位B', '点定位按钮：侧边栏视图切到当前标签所在的 Space「定位B」');
+    await waitFor(
+      async () => {
+        const info = await entryRowInfo('页面 loc-b16');
+        return info.found && info.inView;
+      },
+      { label: '定位后目标条目滚动到列表可视区', timeout: 6000 },
+    );
+    const b16 = await entryRowInfo('页面 loc-b16');
+    check(b16.found && b16.inView, `目标条目 loc-b16 在列表可视区内（row y=${b16.rowTop}–${b16.rowBottom}，列表 y=${b16.scTop}–${b16.scBottom}）`);
+    check(
+      b16.scrollTop > 0 && (b16.scrollHeight ?? 0) > (b16.scHeight ?? 0),
+      `列表确实滚动了（scrollTop=${b16.scrollTop}，内容高 ${b16.scrollHeight} > 可视 ${b16.scHeight}）`,
+    );
+    const expanded = await panel.locator('button[aria-expanded]').filter({ hasText: 'B组' }).getAttribute('aria-expanded');
+    check(expanded === 'true', '折叠的 B组 自动展开（aria-expanded=true）');
+    const bOrder = (await rows()).filter((r) => r.url.startsWith(base + '/loc-b')).map((r) => r.title);
+    check(
+      bOrder.join(',') === Array.from({ length: 16 }, (_, i) => `页面 loc-b${i + 1}`).join(','),
+      `定位滚动不改变条目顺序（${bOrder.slice(0, 2).join(' / ')} … ${bOrder.slice(-2).join(' / ')}）`,
+    );
+    const activeTab = (await tabsInNormalWindow()).find((t) => t.active);
+    const rawNow = (await idbAll('entries')).find((e) => e.id === b16Id);
+    check(
+      activeTab?.url.endsWith('/loc-b16') && rawNow.tabId === activeTab.id,
+      'Chrome 当前激活标签仍是 loc-b16（条目绑定未变、未被错误切走或关闭）',
+    );
+    check((await tabsInNormalWindow()).filter((t) => t.url.endsWith('/loc-b16')).length === 1, '窗口里仍只有 1 个 /loc-b16 标签（没有多开/误关）');
+    await panel.mouse.move(5, 12);
+    await sleep(300);
+    await panel.screenshot({ path: 'e2e/ui-locate-current.png' });
+    console.log('截图：e2e/ui-locate-current.png');
+  }
+
+  section('10. 定位当前标签页：搜索中从 ≡ 主菜单定位（清空搜索、回到列表）');
+  {
+    await cmd('switchSpace', normalWin, locAId, { activate: false });
+    await waitSpace('定位A');
+    await sleep(550);
+    const q = panel.getByPlaceholder('搜索 Space、分组、条目…');
+    await q.fill('loc-b');
+    await waitFor(async () => (await panel.locator('[data-search-kind]').count()) > 0, { label: '搜索结果出现' });
+    check((await panel.locator('[data-search-kind]').count()) > 0, '准备：侧边栏处于搜索状态（结果视图）');
+    await panel.getByRole('button', { name: '菜单', exact: true }).click();
+    await menu().waitFor({ state: 'visible', timeout: 3000 });
+    check(await menu().getByText('定位当前标签页', { exact: true }).isVisible(), '≡ 主菜单里有「定位当前标签页」');
+    await menu().getByText('定位当前标签页', { exact: true }).click();
+    await waitSpace('定位B');
+    await waitFor(
+      async () => {
+        const info = await entryRowInfo('页面 loc-b16');
+        return info.found && info.inView;
+      },
+      { label: '主菜单定位后目标条目可见', timeout: 6000 },
+    );
+    check(
+      (await spaceHeader()) === '定位B' && (await q.inputValue()) === '' && (await panel.locator('[data-search-kind]').count()) === 0,
+      '从主菜单定位：切到定位B、清空搜索并回到列表视图',
+    );
+    check((await entryRowInfo('页面 loc-b16')).inView, '主菜单定位后目标条目在列表可视区');
+    check((await tabsInNormalWindow()).find((t) => t.active)?.url.endsWith('/loc-b16'), '主菜单定位后 Chrome 激活标签仍是 loc-b16');
+  }
+
+  section('10. 定位当前标签页：在「最近移除」视图 /「只看已打开」下定位');
+  {
+    // 最近移除视图
+    await cmd('switchSpace', normalWin, locAId, { activate: false });
+    await waitSpace('定位A');
+    await sleep(550);
+    await panel.getByRole('button', { name: '菜单', exact: true }).click();
+    await menu().waitFor({ state: 'visible', timeout: 3000 });
+    await menu().getByText('最近移除', { exact: true }).click();
+    await waitFor(async () => await panel.getByRole('button', { name: '返回', exact: true }).isVisible().catch(() => false), { label: '打开「最近移除」视图' });
+    check(await panel.getByRole('button', { name: '返回', exact: true }).isVisible(), '准备：侧边栏处于「最近移除」视图');
+    await panel.locator('button[aria-label="定位当前标签页"]').click();
+    await waitSpace('定位B');
+    await waitFor(
+      async () => {
+        const info = await entryRowInfo('页面 loc-b16');
+        return info.found && info.inView;
+      },
+      { label: '最近移除视图定位后回到列表', timeout: 6000 },
+    );
+    check(
+      (await panel.getByRole('button', { name: '返回', exact: true }).count()) === 0 && (await entryRowInfo('页面 loc-b16')).inView,
+      '在「最近移除」视图点定位：回到列表并定位到 loc-b16',
+    );
+
+    // 只看已打开
+    await cmd('switchSpace', normalWin, locAId, { activate: false });
+    await waitSpace('定位A');
+    await sleep(500);
+    await panel.getByRole('button', { name: '只看已打开', exact: true }).click();
+    await sleep(400);
+    check(await panel.getByRole('button', { name: '显示全部', exact: true }).isVisible(), '打开「只看已打开」');
+    await panel.locator('button[aria-label="定位当前标签页"]').click();
+    await waitSpace('定位B');
+    await waitFor(
+      async () => {
+        const info = await entryRowInfo('页面 loc-b16');
+        return info.found && info.inView;
+      },
+      { label: '只看已打开时定位到当前条目', timeout: 6000 },
+    );
+    check(
+      (await panel.getByText('页面 loc-b16', { exact: true }).isVisible()) &&
+        (await panel.locator('button[aria-expanded]').filter({ hasText: 'B组' }).getAttribute('aria-expanded')) === 'true',
+      '「只看已打开」下定位：当前条目（已打开）可见、折叠分组展开',
+    );
+    await panel.getByRole('button', { name: '显示全部', exact: true }).click();
+    await sleep(400);
+    check(await panel.getByRole('button', { name: '只看已打开', exact: true }).isVisible(), '恢复「显示全部」');
+  }
+
+  section('10. 定位当前标签页：找不到对应条目时提示');
+  {
+    // 新开一个普通窗口，里面只有 tabspace 界面标签（不是条目），窗口里没有任何条目
+    const newWinP = ctx.waitForEvent('page');
+    const created = await panel.evaluate(
+      (u) => chrome.windows.create({ type: 'normal', url: u, width: 520, height: 700 }),
+      `chrome-extension://${extId}/sidepanel.html?mode=tab`,
+    );
+    const scope = await newWinP;
+    await scope.setViewportSize({ width: 360, height: 640 });
+    await scope.waitForLoadState();
+    await scope.getByPlaceholder('搜索 Space、分组、条目…').waitFor({ state: 'visible', timeout: 10000 });
+    await sleep(900);
+    check((await scope.getByRole('dialog').count()) === 0, '新窗口里的界面页就绪（没有挡住操作的首次询问弹窗）');
+    await scope.locator('button[aria-label="定位当前标签页"]').click();
+    const notFound = scope.locator('[data-sonner-toast]').filter({ hasText: '没有找到当前标签页对应的条目' });
+    await notFound.waitFor({ state: 'visible', timeout: 5000 });
+    check(true, '窗口里没有任何条目时点定位：toast「没有找到当前标签页对应的条目」');
+    await sleep(250);
+    await scope.screenshot({ path: 'e2e/ui-locate-notfound.png' });
+    console.log('截图：e2e/ui-locate-notfound.png');
+    await scope.locator('[data-sonner-toast] [data-close-button]').first().click().catch(() => {});
+    await sleep(250);
+    await panel.evaluate((wid) => chrome.windows.remove(wid), created.id);
+    await sleep(800);
+    check(!ctx.pages().some((p) => p.url().includes('sidepanel.html?mode=tab')), '关闭测试用的新窗口后页面已清理');
   }
 
   await sleep(400);
