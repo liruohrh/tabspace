@@ -12,7 +12,7 @@ import { colorOf, spaceIconOf } from '@/core/autoStyle';
 import { db } from '@/core/db';
 import { type Group, NO_TAB, type Space, type SpaceIcon } from '@/core/model';
 import { sortGroups } from '@/core/order';
-import { t } from '@/i18n/zh';
+import { t } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { IconPicker } from '../IconEditor';
 

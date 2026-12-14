@@ -12,7 +12,7 @@ import { call } from '@/core/messages';
 import type { SearchPick } from '@/core/search';
 import { type Entry, type Group, type Space, NO_TAB, isOpen } from '@/core/model';
 import { useSettings } from '@/hooks/useSettings';
-import { t } from '@/i18n/zh';
+import { t } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { guard, usePanelActions } from './actions';
 import { DupAsks } from './DupAsks';

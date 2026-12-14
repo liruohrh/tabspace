@@ -19,6 +19,7 @@ import { type ReclaimExplain, type ReclaimInput, canDiscard, explainReclaim, ext
 import { type Candidate, inferWindowSpace, matchTabs } from '../core/reconcile';
 import type { Settings } from '../core/settings';
 import type { UndoPatch } from '../core/undo';
+import { t } from '../i18n/runtime';
 
 type Tab = chrome.tabs.Tab;
 
@@ -151,7 +152,7 @@ export class Engine {
     const g = await this.db.groups.where('[spaceId+kind]').equals([spaceId, kind]).first();
     if (g) return g;
     // 自愈：缺失时补建
-    const ng = this.makeGroup(spaceId, kind, kind === 'temp' ? '临时' : '默认', 'a0');
+    const ng = this.makeGroup(spaceId, kind, kind === 'temp' ? t.temp : t.default, 'a0');
     await this.db.groups.add(ng);
     return ng;
   }
@@ -195,7 +196,7 @@ export class Engine {
   async ensureSpace(): Promise<Space> {
     const first = (await this.db.spaces.toArray()).sort(byOrder)[0];
     if (first) return first;
-    return this.createSpaceInternal('默认', '🏠');
+    return this.createSpaceInternal(t.default, '🏠');
   }
 
   /** 新建 Space；不给图标 / 颜色时自动挑，和其他 Space 不重复 */
@@ -216,8 +217,8 @@ export class Engine {
     };
     await this.db.spaces.add(space);
     await this.db.groups.bulkAdd([
-      this.makeGroup(space.id, 'temp', '临时', 'a0'),
-      this.makeGroup(space.id, 'default', '默认', 'a0'),
+      this.makeGroup(space.id, 'temp', t.temp, 'a0'),
+      this.makeGroup(space.id, 'default', t.default, 'a0'),
     ]);
     return space;
   }
@@ -366,7 +367,7 @@ export class Engine {
 
   async onTabCreated(tab: Tab) {
     if (tab.id === undefined || this.closingTabs.has(tab.id)) return;
-    await this.log('debug', 'event', `标签创建 #${tab.id}`, { url: tab.url || tab.pendingUrl, opener: tab.openerTabId, windowId: tab.windowId });
+    await this.log('debug', 'event', t.engineLogs.tagCreated(tab.id!), { url: tab.url || tab.pendingUrl, opener: tab.openerTabId, windowId: tab.windowId });
     if (await this.entryByTab(tab.id)) return; // 插件自己打开的，已绑定
     if (!(await this.managedTab(tab))) return;
     // 浏览器恢复 / Ctrl+Shift+T：尝试对应回原条目
@@ -398,7 +399,7 @@ export class Engine {
 
     if (this.discardWhenReady.has(tabId) && change.status === 'complete') {
       this.discardWhenReady.delete(tabId);
-      if (!tab.active && canDiscard(tab.url ?? '')) await this.discardTab(tabId, label(entry), '以休眠方式打开');
+      if (!tab.active && canDiscard(tab.url ?? '')) await this.discardTab(tabId, label(entry), t.engineLogs.whyOpenAsleep);
     }
 
     // 新标签第一次导航到实际网页：先看是否是恢复/重开，再做重复检测
@@ -420,7 +421,7 @@ export class Engine {
     const settings = await this.getSettings();
     const action = externalCloseAction(group?.kind ?? 'temp', settings);
     const reason: RemoveReason = info.isWindowClosing ? 'window' : 'external';
-    await this.log('info', 'event', `在插件外关闭：${label(entry)} → ${action === 'remove' ? '移除' : '关闭（保留条目）'}`, {
+    await this.log('info', 'event', t.engineLogs.externalClose(label(entry), action === 'remove'), {
       tabId,
       group: group?.kind,
       windowClosing: info.isWindowClosing,
@@ -447,7 +448,7 @@ export class Engine {
   async onTabActivated(info: chrome.tabs.OnActivatedInfo) {
     const entry = await this.entryByTab(info.tabId);
     if (!entry) return;
-    await this.log('debug', 'event', `激活：${label(entry)}`, { tabId: info.tabId });
+    await this.log('debug', 'event', t.engineLogs.activated(label(entry)), { tabId: info.tabId });
     const now = this.now();
     await this.db.entries.update(entry.id, { lastActiveAt: now });
     // 分组 / Space 的「最近使用」跟着条目走（按最近使用排序用）
@@ -479,7 +480,7 @@ export class Engine {
     const byTab = new Map(groupEntries.filter(isOpen).map((e) => [e.tabId, e]));
     const native = tabs.map((t) => byTab.get(t.id!)).filter((e): e is Entry => !!e && e.windowId === info.windowId);
     const newOrder = reorderFromNative(entry.id, native, groupEntries);
-    await this.log('debug', 'event', `原生栏拖动：${label(entry)}${newOrder ? '（同步顺序）' : '（复原）'}`);
+    await this.log('debug', 'event', t.engineLogs.nativeMoved(label(entry), !!newOrder));
     if (newOrder) await this.db.entries.update(entry.id, { order: newOrder });
     this.requestOrderSync(info.windowId);
   }
@@ -540,7 +541,7 @@ export class Engine {
     }
     if (fresh) await this.db.entries.delete(fresh.id);
     if (fromRemoved) target = await this.reviveRemoved(fromRemoved);
-    await this.log('info', 'restore', `重新打开的标签对应回原条目：${label(target!)}${fromRemoved ? '（从最近移除恢复）' : ''}`, { tabId: tab.id });
+    await this.log('info', 'restore', t.engineLogs.tabRestored(label(target!), !!fromRemoved), { tabId: tab.id });
     await this.db.entries.update(target!.id, {
       tabId: tab.id!,
       windowId: tab.windowId,
@@ -729,7 +730,7 @@ export class Engine {
     if (kind === 'install') {
       await this.clearStartupRestoreState();
       await this.importCurrentTabs();
-      await this.log('info', 'boot', `首次安装：已导入 ${await this.db.entries.count()} 个标签`);
+      await this.log('info', 'boot', t.engineLogs.installed(await this.db.entries.count()));
       return;
     }
     const allTabs = await this.c.tabs.query({});
@@ -748,7 +749,7 @@ export class Engine {
       }).length;
       if (bound.length > 0 && same / bound.length >= 0.8) kind = 'wake';
     }
-    await this.log(kind === 'startup' ? 'info' : 'debug', 'boot', kind === 'startup' ? `浏览器启动：重新对应 ${tabs.length} 个标签` : `后台唤醒：校正 ${tabs.length} 个标签的绑定`);
+    await this.log(kind === 'startup' ? 'info' : 'debug', 'boot', kind === 'startup' ? t.engineLogs.bootStartup(tabs.length) : t.engineLogs.bootWake(tabs.length));
 
     if (kind === 'startup') {
       // 上一次启动留下的待恢复询问 / 快照已经过时，本次启动会重新计算
@@ -862,13 +863,13 @@ export class Engine {
           const fallback = await this.pickRestoreWindow();
           const restored = await this.restoreStartupSnapshot(snapshot, fallback, { activate: true });
           const data = { restored, unresolved: snapshot.entries.length, windows: Object.keys(snapshot.windowMap).length };
-          if (restored > 0) await this.log('info', 'restore', `重新打开浏览器：补开 ${restored} 个未对应的上次打开条目`, data);
-          else if (snapshot.entries.length) await this.log('warn', 'restore', `重新打开浏览器：${snapshot.entries.length} 个待恢复条目未能恢复（没有可用窗口）`, data);
-          else await this.log('debug', 'restore', '重新打开浏览器：上次还开着的条目都已对应，窗口视图已恢复', data);
+          if (restored > 0) await this.log('info', 'restore', t.engineLogs.reopenRestored(restored), data);
+          else if (snapshot.entries.length) await this.log('warn', 'restore', t.engineLogs.reopenUnrestored(snapshot.entries.length), data);
+          else await this.log('debug', 'restore', t.engineLogs.reopenMatched, data);
         }
       } else if (s.startupRestore === 'none') {
         if (snapshot.entries.length)
-          await this.log('info', 'restore', `重新打开浏览器：按设置不自动恢复 ${snapshot.entries.length} 个上次还开着的条目`);
+          await this.log('info', 'restore', t.engineLogs.reopenSkipped(snapshot.entries.length));
       } else if (s.startupRestore === undefined && bound.length > 0) {
         // 首次询问：本次先不恢复，存下快照并生成询问，侧边栏回答后调用 resolveStartupRestore / dismissStartupRestore。
         // 即使 Chrome 已经把标签都恢复回来了也询问一次，否则用户可能永远没机会配置以后的重启行为。
@@ -877,9 +878,7 @@ export class Engine {
         await this.log(
           'info',
           'restore',
-          snapshot.entries.length
-            ? `重新打开浏览器：${snapshot.entries.length} 个上次还开着的条目待确认是否恢复`
-            : '重新打开浏览器：上次还开着的标签已由 Chrome 恢复，待确认以后是否自动恢复',
+          snapshot.entries.length ? t.engineLogs.reopenPending(snapshot.entries.length) : t.engineLogs.reopenPendingAll,
           {
             unresolved: snapshot.entries.length,
             matched: bound.length - snapshot.entries.length,
@@ -920,20 +919,20 @@ export class Engine {
     let gOrder: string | null = null;
     let lastOrder = await this.lastEntryOrder(def.id);
     const groupLast = new Map<string, string | null>();
-    for (const t of tabs) {
-      if (await this.entryByTab(t.id!)) continue;
+    for (const tab of tabs) {
+      if (await this.entryByTab(tab.id!)) continue;
       let group = def;
-      if (t.groupId !== undefined && t.groupId !== -1 && this.c.tabGroups) {
-        let g = nativeGroups.get(t.groupId);
+      if (tab.groupId !== undefined && tab.groupId !== -1 && this.c.tabGroups) {
+        let g = nativeGroups.get(tab.groupId);
         if (!g) {
-          const ng = await this.c.tabGroups.get(t.groupId).catch(() => undefined);
+          const ng = await this.c.tabGroups.get(tab.groupId).catch(() => undefined);
           gOrder = keyAfter(gOrder);
-          const title = ng?.title || '未命名分组';
+          const title = ng?.title || t.errors.untitledGroup;
           // 图标自动挑（同一 Space 里不重复）；颜色沿用 Chrome 分组自己的颜色
           const style = this.autoGroupStyle(await this.db.groups.where('spaceId').equals(space.id).toArray(), title);
           g = { ...this.makeGroup(space.id, 'normal', title, gOrder, ng?.color || style.color), icon: style.icon };
           await this.db.groups.add(g);
-          nativeGroups.set(t.groupId, g);
+          nativeGroups.set(tab.groupId, g);
         }
         group = g;
       }
@@ -943,25 +942,25 @@ export class Engine {
         order = keyAfter(groupLast.get(group.id) ?? null);
         groupLast.set(group.id, order);
       }
-      const url = t.url || t.pendingUrl || '';
+      const url = tab.url || tab.pendingUrl || '';
       await this.db.entries.add({
         id: this.uuid(),
         spaceId: space.id,
         groupId: group.id,
         url,
         initialUrl: url,
-        title: t.title || url,
-        favIconUrl: t.favIconUrl || '',
+        title: tab.title || url,
+        favIconUrl: tab.favIconUrl || '',
         order,
         keepAlive: false,
         openerEntryId: null,
         wasOpen: false,
         createdAt: this.now(),
-        lastActiveAt: t.lastAccessed ?? this.now(),
-        tabId: t.id!,
-        windowId: t.windowId,
-        discarded: !!t.discarded,
-        audible: !!t.audible,
+        lastActiveAt: tab.lastAccessed ?? this.now(),
+        tabId: tab.id!,
+        windowId: tab.windowId,
+        discarded: !!tab.discarded,
+        audible: !!tab.audible,
         restoreHint: null,
         fresh: false,
       });
@@ -1031,14 +1030,14 @@ export class Engine {
     try {
       const r = await this.c.tabs.discard(tabId);
       if (!r) {
-        await this.log('warn', 'reclaim', `Chrome 拒绝休眠：${name}（${why}）`, { tabId });
+        await this.log('warn', 'reclaim', t.engineLogs.discardRejected(name, why), { tabId });
         return false;
       }
       if (r.id !== undefined && r.id !== tabId) await this.onTabReplaced(r.id, tabId);
-      await this.log('info', 'reclaim', `已休眠：${name}（${why}）`, { tabId });
+      await this.log('info', 'reclaim', t.engineLogs.discarded(name, why), { tabId });
       return true;
     } catch (e) {
-      await this.log('error', 'reclaim', `休眠失败：${name}（${why}）：${(e as Error)?.message ?? e}`, { tabId });
+      await this.log('error', 'reclaim', t.engineLogs.discardFailed(name, why, String((e as Error)?.message ?? e)), { tabId });
       return false;
     }
   }
@@ -1048,7 +1047,7 @@ export class Engine {
     const now0 = this.now();
     if (s0.purgeRemoved.enabled && s0.purgeRemoved.days > 0) {
       const n = await this.db.removed.where('removedAt').below(now0 - s0.purgeRemoved.days * 86400_000).delete();
-      if (n) await this.log('info', 'reclaim', `清理「最近移除」中超过 ${s0.purgeRemoved.days} 天的 ${n} 个条目`);
+      if (n) await this.log('info', 'reclaim', t.engineLogs.purged(s0.purgeRemoved.days, n));
     }
     // 过期的 restoreHint 清掉，避免无限增长的候选
     const grace = await getMeta<number>('bootGraceUntil', 0, this.db);
@@ -1057,7 +1056,7 @@ export class Engine {
       if (stale.length) await this.db.entries.bulkUpdate(stale.map((e) => ({ key: e.id, changes: { restoreHint: null } })));
     }
     if (!s0.autoDiscard.enabled && !s0.autoClose.enabled) {
-      if (opts.manual) await this.log('info', 'reclaim', '自动休眠和自动关闭都未开启');
+      if (opts.manual) await this.log('info', 'reclaim', t.engineLogs.reclaimDisabled);
       return;
     }
     const { items, s, now } = await this.reclaimInputs();
@@ -1067,12 +1066,12 @@ export class Engine {
     let discarded = 0;
     for (const x of ex.filter((x) => x.action === 'discard')) {
       const e = byId.get(x.entryId)!;
-      if (await this.discardTab(e.tabId, label(e), `闲置 ${mins(x.idleMs)} 分钟`)) discarded++;
+      if (await this.discardTab(e.tabId, label(e), t.engineLogs.whyIdle(mins(x.idleMs)))) discarded++;
     }
     const closeIds = ex.filter((x) => x.action === 'close').map((x) => x.entryId);
     if (closeIds.length) {
       const close = closeIds.map((id) => byId.get(id)!);
-      for (const e of close) await this.log('info', 'reclaim', `自动关闭：${label(e)}（闲置 ${mins(ex.find((x) => x.entryId === e.id)!.idleMs)} 分钟）`);
+      for (const e of close) await this.log('info', 'reclaim', t.engineLogs.autoClosed(label(e), mins(ex.find((x) => x.entryId === e.id)!.idleMs)));
       await this.closeEntriesInternal(close, 'auto');
     }
     const waiting = ex.filter((x) => x.action === 'none' && x.discardInMs !== null && x.discardInMs > 0);
@@ -1080,8 +1079,8 @@ export class Engine {
     await this.log(
       opts.manual ? 'info' : 'debug',
       'reclaim',
-      `回收检查：已打开 ${ex.length} 个，休眠 ${discarded}，关闭 ${closeIds.length}` +
-        (next ? `；最近一个将在约 ${Math.max(1, mins(next.discardInMs!))} 分钟后休眠：${label(byId.get(next.entryId)!)}` : ''),
+      t.engineLogs.reclaimCheck(ex.length, discarded, closeIds.length) +
+        (next ? t.engineLogs.reclaimNext(Math.max(1, mins(next.discardInMs!)), label(byId.get(next.entryId)!)) : ''),
     );
   }
 
@@ -1106,15 +1105,15 @@ export class Engine {
     let ok = 0;
     for (const e of entries) {
       if (!canDiscard(e.url)) {
-        await this.log('warn', 'reclaim', `不能休眠非网页标签：${label(e)}`);
+        await this.log('warn', 'reclaim', t.engineLogs.cannotDiscardNonWeb(label(e)));
         continue;
       }
       const [active] = await this.c.tabs.query({ active: true, windowId: e.windowId });
       if (active?.id === e.tabId) {
-        await this.log('warn', 'reclaim', `不能休眠当前激活的标签：${label(e)}`);
+        await this.log('warn', 'reclaim', t.engineLogs.cannotDiscardActive(label(e)));
         continue;
       }
-      if (await this.discardTab(e.tabId, label(e), '手动')) ok++;
+      if (await this.discardTab(e.tabId, label(e), t.engineLogs.whyManual)) ok++;
     }
     return ok;
   }
@@ -1286,7 +1285,7 @@ export class Engine {
     });
     // 已打开条目的绑定不变，但顺序分组变了，需要重新同步真实标签顺序
     new Set(entries.filter(isOpen).map((e) => e.windowId)).forEach((w) => this.requestOrderSync(w));
-    await this.log('info', 'space', `分组「${g.name}」移到 Space「${target.name}」（${entries.length} 个条目）`, {
+    await this.log('info', 'space', t.engineLogs.groupMoved(g.name, target.name, entries.length), {
       groupId,
       fromSpaceId: g.spaceId,
       toSpaceId: targetSpaceId,
@@ -1325,7 +1324,7 @@ export class Engine {
     });
     // 已打开条目保持绑定，但分组 / Space 变了，涉及窗口重新同步真实标签顺序
     new Set(entries.filter(isOpen).map((e) => e.windowId)).forEach((w) => this.requestOrderSync(w));
-    await this.log('info', 'space', `分组「${source.name}」并入分组「${target.name}」（${entries.length} 个条目）`, {
+    await this.log('info', 'space', t.engineLogs.groupMerged(source.name, target.name, entries.length), {
       sourceGroupId,
       targetGroupId,
       fromSpaceId: source.spaceId,
@@ -1378,7 +1377,7 @@ export class Engine {
       for (const e of await this.db.entries.toArray()) if (isOpen(e)) windows.add(e.windowId);
     }
     windows.forEach((w) => this.requestOrderSync(w));
-    await this.log('info', 'cmd', '撤销上一次操作', {
+    await this.log('info', 'cmd', t.engineLogs.undo, {
       entries: patch.entries?.length ?? 0,
       groups: patch.groups?.length ?? 0,
       spaces: patch.spaces?.length ?? 0,
@@ -1397,7 +1396,7 @@ export class Engine {
     const m = minutes === null ? null : Math.max(1, Math.round(minutes));
     const table = kind === 'entry' ? this.db.entries : this.db.groups;
     await (table as typeof this.db.groups).bulkUpdate(ids.map((id) => ({ key: id, changes: { discardMinutes: m } })));
-    await this.log('info', 'reclaim', `设置${kind === 'entry' ? '条目' : '分组'}的休眠时间：${m === null ? '跟随上一级' : m + ' 分钟'}（${ids.length} 个）`);
+    await this.log('info', 'reclaim', t.engineLogs.discardMinutes(kind, m === null ? t.discardFollow(t.discardNever) : `${m} min`, ids.length));
   }
 
   async resetToInitial(entryId: string) {
@@ -1439,7 +1438,7 @@ export class Engine {
       await this.c.tabs.reload(e.tabId);
       return true;
     } catch (err) {
-      await this.log('warn', 'cmd', `刷新失败：${label(e)}：${(err as Error)?.message ?? err}`, { tabId: e.tabId });
+      await this.log('warn', 'cmd', t.engineLogs.reloadFailed(label(e), String((err as Error)?.message ?? err)), { tabId: e.tabId });
       return false;
     }
   }
@@ -1556,7 +1555,7 @@ export class Engine {
       groupId: group.id,
       url,
       initialUrl: url,
-      title: '新标签页',
+      title: t.newTab,
       favIconUrl: '',
       order: keyAfter(await this.lastEntryOrder(group.id)),
       keepAlive: false,
@@ -1597,7 +1596,7 @@ export class Engine {
       groupId: group.id,
       url,
       initialUrl: url,
-      title: '新标签页',
+      title: t.newTab,
       favIconUrl: '',
       order,
       keepAlive: false,
@@ -1620,7 +1619,7 @@ export class Engine {
   /** 删除 Space：条目移入「最近移除」；显示它的窗口切到另一个 Space。至少保留一个 Space。 */
   async deleteSpace(spaceId: string) {
     const spaces = (await this.db.spaces.toArray()).sort(byOrder);
-    if (spaces.length <= 1) throw new Error('至少需要保留一个 Space');
+    if (spaces.length <= 1) throw new Error(t.errors.lastSpace);
     const fallback = spaces.find((s) => s.id !== spaceId)!;
     const views = await this.db.windows.where('spaceId').equals(spaceId).toArray();
     for (const v of views) await this.setView(v.windowId, fallback.id);
@@ -1664,16 +1663,16 @@ export class Engine {
     },
   ): Promise<{ targetSpaceId: string; groupId: string; targetSpaceName: string; movedEntries: number; createdGroups: number }> {
     const src = await this.db.spaces.get(spaceId);
-    if (!src) throw new Error('源 Space 不存在');
+    if (!src) throw new Error(t.errors.sourceSpaceMissing);
     const targetInput = opts?.target;
-    if (!targetInput) throw new Error('缺少目标 Space');
+    if (!targetInput) throw new Error(t.errors.targetSpaceMissing);
     const targetExistingId = 'spaceId' in targetInput ? targetInput.spaceId : undefined;
     const newSpaceName = 'newSpaceName' in targetInput ? String(targetInput.newSpaceName ?? '').trim() : '';
     if (targetExistingId !== undefined) {
-      if (targetExistingId === spaceId) throw new Error('目标 Space 不能是源 Space 本身');
-      if (!(await this.db.spaces.get(targetExistingId))) throw new Error('目标 Space 不存在');
+      if (targetExistingId === spaceId) throw new Error(t.errors.targetSpaceSame);
+      if (!(await this.db.spaces.get(targetExistingId))) throw new Error(t.errors.targetSpaceUnknown);
     } else if (!newSpaceName) {
-      throw new Error('新 Space 名称不能为空');
+      throw new Error(t.errors.newSpaceNameEmpty);
     }
     const mainName = (opts.groupName ?? '').trim() || src.name;
     const mainIcon: Group['icon'] = opts.groupIcon === undefined ? spaceIconOf(src) : opts.groupIcon;
@@ -1702,8 +1701,8 @@ export class Engine {
         const cfg = splitConfig.get(g.id);
         if (!cfg?.target) continue;
         const tid = cfg.target.spaceId;
-        if (tid === spaceId) throw new Error('目标 Space 不能是源 Space 本身');
-        if (!(await this.db.spaces.get(tid))) throw new Error('目标 Space 不存在');
+        if (tid === spaceId) throw new Error(t.errors.targetSpaceSame);
+        if (!(await this.db.spaces.get(tid))) throw new Error(t.errors.targetSpaceUnknown);
       }
     }
 
@@ -1830,8 +1829,7 @@ export class Engine {
     await this.log(
       'info',
       'space',
-      `Space「${src.name}」转为 Space「${result.targetSpaceName}」里的分组「${mainName}」` +
-        (innerMode === 'split' ? '（原分组分别保留）' : '（原分组合并）'),
+      t.engineLogs.converted(src.name, result.targetSpaceName, mainName, innerMode === 'split'),
       {
         spaceId,
         targetSpaceId: result.targetSpaceId,
@@ -1864,8 +1862,8 @@ export class Engine {
     if (old === spaceId || !(await this.db.spaces.get(spaceId))) return;
     await this.setView(windowId, spaceId);
     await this.db.spaces.update(spaceId, { lastUsedAt: this.now() });
-    const newName = (await this.db.spaces.get(spaceId))?.name;
-    await this.log('info', 'space', `窗口 ${windowId} 切换到 Space「${newName}」（${s.spaceSwitchMode === 'close' ? '关闭旧标签' : '只切换视图（不切标签）'}）`);
+    const newName = (await this.db.spaces.get(spaceId))?.name ?? '';
+    await this.log('info', 'space', t.engineLogs.spaceSwitched(windowId, newName, s.spaceSwitchMode === 'close'));
     const inWindow = (await this.db.entries.where('windowId').equals(windowId).toArray()).filter(isOpen);
     const mine = inWindow.filter((e) => e.spaceId === spaceId);
 
@@ -1923,19 +1921,19 @@ export class Engine {
     const snapshot = await this.readPendingStartupRestore();
     await this.clearStartupRestoreState();
     if (choice !== 'restore') {
-      await this.log('info', 'restore', '按选择不恢复上次打开的标签');
+      await this.log('info', 'restore', t.engineLogs.restoreDeclined);
       return { restored: 0 };
     }
     const activate = opts.activate ?? true;
     const restored = snapshot ? await this.restoreStartupSnapshot(snapshot, windowId, { activate }) : 0;
-    await this.log('info', 'restore', `恢复上次打开的标签：${restored} 个`, { restored, windowId, activate });
+    await this.log('info', 'restore', t.engineLogs.restoreDone(restored), { restored, windowId, activate });
     return { restored };
   }
 
   /** 关闭「重启后是否恢复」的首次询问（用户取消，不保存设置）：清掉待恢复快照与询问 */
   async dismissStartupRestore(): Promise<void> {
     await this.clearStartupRestoreState();
-    await this.log('info', 'restore', '已关闭首次询问：本次不恢复上次打开的标签');
+    await this.log('info', 'restore', t.engineLogs.restoreDismissed);
   }
 
   // ---- 重复检测 ----
@@ -1954,7 +1952,7 @@ export class Engine {
     const dup = await this.findDuplicate(entry);
     if (!dup) return;
     const s = await this.getSettings();
-    await this.log('info', 'event', `重复网址：${label(entry)}（${s.duplicateAction === 'jump' ? '跳到已有条目' : '等待用户选择'}）`);
+    await this.log('info', 'event', t.engineLogs.duplicate(label(entry), s.duplicateAction === 'jump'));
     if (s.duplicateAction === 'jump') {
       await this.jumpToExisting(entry, dup, tab.windowId);
     } else {
@@ -2032,7 +2030,7 @@ export class Engine {
    * merge：按 id 合并（已存在的 Space/分组/条目跳过）；replace：清空后导入（当前开着的标签保留为临时条目）。
    */
   async importData(data: Awaited<ReturnType<Engine['exportData']>>, mode: 'merge' | 'replace') {
-    if (!data || data.format !== 'tabspace' || !Array.isArray(data.spaces)) throw new Error('不是有效的 tabspace 数据文件');
+    if (!data || data.format !== 'tabspace' || !Array.isArray(data.spaces)) throw new Error(t.errors.invalidDataFile);
     const strip = (e: Entry): Entry => ({
       ...e,
       tabId: NO_TAB,
@@ -2100,7 +2098,7 @@ export class Engine {
    * 已有条目不移动、不改动。直接挂在记录下的链接放进默认分组。
    */
   async importLinks(data: LinkImportData) {
-    if (!data || !Array.isArray(data.spaces)) throw new Error('不是有效的链接导入数据');
+    if (!data || !Array.isArray(data.spaces)) throw new Error(t.errors.invalidLinksFile);
     const seen = new Set((await this.db.entries.toArray()).map((e) => urlKey(e.url)).filter(Boolean));
     const spacesByName = new Map((await this.db.spaces.toArray()).map((s) => [s.name.trim(), s]));
     const lastByGroup = new Map<string, string | null>();

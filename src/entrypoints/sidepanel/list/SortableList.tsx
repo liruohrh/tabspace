@@ -6,7 +6,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRe
 import { Favicon } from '@/components/app/favicon';
 import { spring } from '@/components/motion/springs';
 import type { Entry, Group } from '@/core/model';
-import { t } from '@/i18n/zh';
+import { t } from '@/i18n';
 import type { DropHintPos } from './dnd';
 import { ROW_H, type EntryListHandle, type EntryListProps, type Row, useRows } from './model';
 import { EmptyRow, EntryRow, GroupRow, RowEnterContext, type RowProps } from './rows';

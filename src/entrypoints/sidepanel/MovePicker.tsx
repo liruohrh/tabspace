@@ -5,7 +5,7 @@ import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { Separator } from '@/components/ui/separator';
 import type { Group, Space } from '@/core/model';
 import { sortGroups } from '@/core/order';
-import { t } from '@/i18n/zh';
+import { t, useLanguage } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 export interface MovePickerProps {
@@ -46,6 +46,7 @@ const groupLabel = (g: Group) => (g.kind === 'default' ? t.default : g.name);
  * 组件不直接调用后台命令，由 App 通过 onMove 处理。
  */
 export function MovePicker({ spaces, groups, currentSpaceId, anchor, onClose, onMove }: MovePickerProps) {
+  const lang = useLanguage();
   const [q, setQ] = useState('');
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -81,7 +82,7 @@ export function MovePicker({ spaces, groups, currentSpaceId, anchor, onClose, on
       secs.push({ space: s, current, groups: shown, spaceOptionIndex, groupBase });
     }
     return { options: opts, sections: secs };
-  }, [spaces, groups, currentSpaceId, q]);
+  }, [spaces, groups, currentSpaceId, q, lang]);
 
   const activeIndex = options.length ? Math.min(active, options.length - 1) : -1;
 

@@ -56,6 +56,8 @@ export interface Settings {
   theme: ThemeId;
   /** 明暗：跟随系统 / 浅色 / 深色 */
   colorMode: 'system' | 'light' | 'dark';
+  /** 界面语言：auto = 跟随浏览器语言；zh = 简体中文；en = English */
+  language: 'auto' | 'zh' | 'en';
   /** 调试模式：额外记录每个标签事件的详细日志 */
   debugMode: boolean;
   /** 本地调试桥：插件主动连接 ws://127.0.0.1:端口，供本机工具读取状态与执行命令（需令牌） */
@@ -89,6 +91,7 @@ export const DEFAULT_SETTINGS: Settings = {
   virtualList: false,
   theme: 'indigo',
   colorMode: 'system',
+  language: 'auto',
   debugMode: false,
   bridgeEnabled: false,
   bridgePort: 17373,
@@ -109,6 +112,7 @@ export function normalizeSettings(raw: unknown): Settings {
   };
   if (!THEME_IDS.includes(s.theme)) s.theme = DEFAULT_SETTINGS.theme;
   if (!['system', 'light', 'dark'].includes(s.colorMode)) s.colorMode = DEFAULT_SETTINGS.colorMode;
+  if (!['auto', 'zh', 'en'].includes(s.language)) s.language = DEFAULT_SETTINGS.language;
   if (!['scroll', 'fixed'].includes(s.spaceBarLayout)) s.spaceBarLayout = DEFAULT_SETTINGS.spaceBarLayout;
   const max = Math.round(Number(s.spaceBarFixedMax));
   s.spaceBarFixedMax = Number.isFinite(max) ? Math.min(9, Math.max(1, max)) : DEFAULT_SETTINGS.spaceBarFixedMax;

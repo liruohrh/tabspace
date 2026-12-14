@@ -6,7 +6,7 @@ import { SpaceIconView } from '@/components/app/space-icon';
 import { Badge } from '@/components/ui/badge';
 import { colorOf } from '@/core/autoStyle';
 import { NO_TAB } from '@/core/model';
-import { t } from '@/i18n/zh';
+import { t } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { Stat } from '../Stat';
 import type { EntryListProps, GroupAction, Row } from './model';

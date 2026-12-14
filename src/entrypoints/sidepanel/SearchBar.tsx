@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { forwardRef } from 'react';
 import { IconButton } from '@/components/app/icon-button';
 import { Kbd } from '@/components/ui/kbd';
-import { t } from '@/i18n/zh';
+import { t } from '@/i18n';
 
 interface Props {
   query: string;

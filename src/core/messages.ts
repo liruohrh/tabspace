@@ -1,4 +1,5 @@
 import type { Engine } from '../background/engine';
+import { t } from '../i18n/runtime';
 
 /** 侧边栏 / 设置页可以调用的后台命令（即 Engine 上的公开命令方法） */
 export const COMMANDS = [
@@ -67,7 +68,7 @@ export async function call<K extends CommandName>(name: K, ...args: CommandArgs<
   const res = (await chrome.runtime.sendMessage({ kind: 'cmd', name, args } satisfies CommandMessage)) as
     | CommandResponse
     | undefined;
-  if (!res) throw new Error('后台无响应');
+  if (!res) throw new Error(t.errors.backgroundNoResponse);
   if (!res.ok) throw new Error(res.error);
   return res.value as CommandResult<K>;
 }

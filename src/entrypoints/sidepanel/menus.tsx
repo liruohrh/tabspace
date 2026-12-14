@@ -32,7 +32,7 @@ import type { Entry, Group, Space } from '@/core/model';
 import { NO_TAB } from '@/core/model';
 import { canDiscard, hostOf } from '@/core/policy';
 import { type Settings, saveSettings } from '@/core/settings';
-import { t } from '@/i18n/zh';
+import { t } from '@/i18n';
 import { THEMES, changeTheme } from '@/theme';
 import { type PanelActions, guard } from './actions';
 import type { SpaceData } from './hooks/useSpaceData';
@@ -214,7 +214,7 @@ export function usePanelMenus({
               label: (
                 <span className="flex items-center gap-2">
                   <ThemeDot swatch={th.swatch} />
-                  {th.name}
+                  {t.themes[th.id].name}
                 </span>
               ),
               checked: settings.theme === th.id,

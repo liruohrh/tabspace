@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { colorOf, pickColor, pickIcon } from '@/core/autoStyle';
 import type { Group, Space, SpaceIcon } from '@/core/model';
-import { t } from '@/i18n/zh';
+import { t } from '@/i18n';
 import { IconFields, type IconDraft } from '../IconEditor';
 
 /** 打开分组编辑对话框时传的东西：null = 新建（当前 Space），否则编辑已有分组 */

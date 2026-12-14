@@ -8,7 +8,7 @@ import { colorOf } from '@/core/autoStyle';
 import type { Entry, Group, Space } from '@/core/model';
 import { NO_TAB } from '@/core/model';
 import { type SearchPick, searchAll } from '@/core/search';
-import { t } from '@/i18n/zh';
+import { t } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 interface Props {
@@ -29,13 +29,13 @@ interface Props {
 }
 
 const keyOf = (h: SearchPick) => (h.kind === 'space' ? 's:' + h.space.id : h.kind === 'group' ? 'g:' + h.group.id : 'e:' + h.entry.id);
-const sectionOf = { space: t.resultSpaces, group: t.resultGroups, entry: t.resultEntries } as const;
 
 /**
  * 搜索结果（所有 Space）：Space > 分组 > 条目，分节显示。
  * 方向键在所有结果之间移动光标，回车打开：Space 切过去，分组跳过去，条目打开。
  */
 export function SearchResults(p: Props) {
+  const sectionOf = { space: t.resultSpaces, group: t.resultGroups, entry: t.resultEntries } as const;
   const hits = useMemo(
     () => searchAll(p.spaces, p.groups, p.entries, p.query, { currentSpaceId: p.currentSpaceId }),
     [p.spaces, p.groups, p.entries, p.query, p.currentSpaceId],

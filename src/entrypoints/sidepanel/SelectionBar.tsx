@@ -3,7 +3,7 @@ import { IconButton } from '@/components/app/icon-button';
 import { Collapse } from '@/components/motion/Collapse';
 import { RollingNumber } from '@/components/motion/RollingNumber';
 import { Button } from '@/components/ui/button';
-import { t } from '@/i18n/zh';
+import { t } from '@/i18n';
 
 /** 多选操作条：选中条目后从搜索栏下方展开 */
 export function SelectionBar({

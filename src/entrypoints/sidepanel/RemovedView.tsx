@@ -8,15 +8,15 @@ import { Button } from '@/components/ui/button';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { db } from '@/core/db';
 import { call } from '@/core/messages';
-import { t } from '@/i18n/zh';
+import { t } from '@/i18n';
 
 function ago(ts: number) {
   const m = Math.round((Date.now() - ts) / 60000);
-  if (m < 1) return '刚刚';
-  if (m < 60) return `${m} 分钟前`;
+  if (m < 1) return t.ago.justNow;
+  if (m < 60) return t.ago.minutes(m);
   const h = Math.round(m / 60);
-  if (h < 24) return `${h} 小时前`;
-  return `${Math.round(h / 24)} 天前`;
+  if (h < 24) return t.ago.hours(h);
+  return t.ago.days(Math.round(h / 24));
 }
 
 /** 最近移除：可以恢复或彻底删除；恢复的行向右滑出 */

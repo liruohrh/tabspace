@@ -17,26 +17,27 @@ export default defineConfig({
   },
   manifest: {
     name: 'tabspace',
+    default_locale: 'en',
     // 固定插件 id（gjboombobakhmigpniajjhepoeojbppp）：不管从哪个目录加载、是否拖入压缩包，id 都不变，
     // 数据（IndexedDB）和设置才不会因为换了加载方式而“丢失”。只放公钥；私钥不进仓库。不要删。
     key: 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3zTvDZqvVKlOM94Aj1ZRGOEFovqc2C2vF+VPBxkaps95JwowIjJmX760cPlM7LSuE6cjo9vmoYZk7ro7FbaZzvYvzFNY+7kuFU5XX6pWVl+JY56q2g4j+WWmHBECoEyDgLigXh5w2PHRqa1yQuRMfmPJcnJzuynwigPANJPoRcmQsN5KfRmP2FoPUT2gxvGw1vEo5QNjEUhAGNiOZPbgd5aMRN3SleFMrcKBmtyLtup4fEIxu4PAh+KiK0w4bGRV2Gg1Sn8vRHeVMZdNE4I0os8yr8Qi63nvtwR35d2q0VpbwWmvmEtCygLlz9BZ4jYrjt0tIlKkneFXyR2BXwS6JwIDAQAB',
-    description: '现代化标签管理：Space、分组，关闭不等于移除',
+    description: '__MSG_extDescription__',
     permissions: ['tabs', 'sidePanel', 'storage', 'unlimitedStorage', 'alarms', 'tabGroups', 'scripting', 'favicon'],
     optional_host_permissions: ['<all_urls>'],
-    action: { default_title: '打开 tabspace' },
+    action: { default_title: '__MSG_actionTitle__' },
     side_panel: { default_path: 'sidepanel.html' },
     omnibox: { keyword: 't' },
     commands: {
       'focus-search': {
         suggested_key: { default: 'Alt+T' },
-        description: '打开侧边栏并聚焦搜索',
+        description: '__MSG_cmdFocusSearch__',
       },
       'keep-current': {
         suggested_key: { default: 'Alt+Shift+K' },
-        description: '留下当前标签（临时 → 分组）',
+        description: '__MSG_cmdKeepCurrent__',
       },
       'toggle-palette': {
-        description: '在网页上打开快速切换浮层（需在设置中启用）',
+        description: '__MSG_cmdTogglePalette__',
       },
     },
   },

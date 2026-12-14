@@ -1,4 +1,4 @@
-import { t } from '@/i18n/zh';
+import { t } from '@/i18n';
 import { type FirstAskKey, type Settings, saveSettings } from '@/core/settings';
 import type { Dialogs } from '@/components/app/dialogs';
 

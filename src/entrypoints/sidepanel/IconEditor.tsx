@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { Input } from '@/components/ui/input';
 import { colorOf, searchIcons } from '@/core/autoStyle';
 import type { SpaceIcon } from '@/core/model';
-import { t } from '@/i18n/zh';
+import { t, useLanguage } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 export interface IconDraft {
@@ -64,6 +64,7 @@ export function IconPicker({
   listHeight = 'h-52',
   className,
 }: IconPickerProps) {
+  const lang = useLanguage();
   const color = colorOf(rawColor || SPACE_COLORS[0]);
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<Tab>(icon?.kind ?? 'emoji');
@@ -84,11 +85,16 @@ export function IconPicker({
   const q = query.trim().toLowerCase();
   const hits = useMemo(() => {
     if (!q) return null;
-    // emoji：关键词命中，或者类别名（工作、学习…）命中
-    const emoji = [...new Set([...searchIcons(q, 'emoji'), ...EMOJI_GROUPS.filter(([g]) => g.includes(q)).flatMap(([, list]) => list)])];
+    // emoji：关键词命中，或者类别名命中
+    const emoji = [
+      ...new Set([
+        ...searchIcons(q, 'emoji'),
+        ...EMOJI_GROUPS.filter(([g]) => t.emojiGroups[g].toLowerCase().includes(q)).flatMap(([, list]) => list),
+      ]),
+    ];
     const lucide = searchIcons(q, 'lucide').filter((n) => n in LUCIDE_ICONS);
     return { emoji, lucide };
-  }, [q]);
+  }, [q, lang]);
 
   const grid = cn('grid gap-0.5', gridCols);
   const cell = (on: boolean) =>
@@ -122,8 +128,8 @@ export function IconPicker({
         <Search size={13} className="shrink-0 text-muted-foreground" />
         <input
           type="search"
-          aria-label="搜索图标"
-          placeholder="搜索图标：游戏、笔记、code…"
+          aria-label={t.iconEditor.searchLabel}
+          placeholder={t.iconEditor.searchPlaceholder}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
@@ -143,8 +149,8 @@ export function IconPicker({
           }}
           items={[
             { value: 'emoji', label: 'Emoji' },
-            { value: 'lucide', label: '图标' },
-            { value: 'image', label: '自定义图片' },
+            { value: 'lucide', label: t.iconEditor.tabLucide },
+            { value: 'image', label: t.iconEditor.tabImage },
           ]}
         />
         {allowNoIcon && (
@@ -153,11 +159,11 @@ export function IconPicker({
             variant={icon === null ? 'secondary' : 'ghost'}
             size="xs"
             className="ml-auto"
-            data-tip="不使用图标，只显示颜色圆点"
+            data-tip={t.iconEditor.noIconTip}
             onClick={() => pickIcon(null)}
           >
             <Ban data-icon="inline-start" />
-            无图标
+            {t.iconEditor.noIcon}
           </Button>
         )}
       </div>
@@ -166,20 +172,22 @@ export function IconPicker({
         {hits && (
           <div data-testid="icon-search-results">
             {hits.emoji.length > 0 && section('Emoji', hits.emoji.map(emojiButton))}
-            {hits.lucide.length > 0 && section('图标', hits.lucide.map(lucideButton))}
-            {!hits.emoji.length && !hits.lucide.length && <div className="p-4 text-center text-xs text-muted-foreground">没有找到“{query.trim()}”相关的图标</div>}
+            {hits.lucide.length > 0 && section(t.iconEditor.sectionLucide, hits.lucide.map(lucideButton))}
+            {!hits.emoji.length && !hits.lucide.length && (
+              <div className="p-4 text-center text-xs text-muted-foreground">{t.iconEditor.noMatches(query.trim())}</div>
+            )}
           </div>
         )}
         {!hits && tab === 'emoji' && (
           <>
             {EMOJI_GROUPS.map(([g, list]) => (
-              <div key={g}>{section(g, list.map(emojiButton))}</div>
+              <div key={g}>{section(t.emojiGroups[g], list.map(emojiButton))}</div>
             ))}
             <label className="mt-1 flex items-center gap-2 px-1 text-xs text-muted-foreground">
-              其他 emoji：
+              {t.iconEditor.otherEmoji}
               <Input
                 maxLength={8}
-                placeholder="粘贴任意 emoji"
+                placeholder={t.iconEditor.pasteEmoji}
                 onKeyDown={(e) => {
                   // 在 Popover / 表单里按回车不要提交外层表单
                   if (e.key === 'Enter') e.preventDefault();
@@ -195,9 +203,9 @@ export function IconPicker({
           <div className="flex h-full flex-col items-center justify-center gap-3 text-xs text-muted-foreground">
             {icon?.kind === 'image' && <img src={icon.value} alt="" className="size-16 rounded-xl object-cover shadow-soft" />}
             <Button type="button" variant="outline" size="sm" onClick={() => fileRef.current?.click()}>
-              <Upload data-icon="inline-start" /> 选择图片
+              <Upload data-icon="inline-start" /> {t.iconEditor.chooseImage}
             </Button>
-            <div>会裁成正方形并缩小到 64×64 保存</div>
+            <div>{t.iconEditor.imageHint}</div>
             <input
               ref={fileRef}
               type="file"
@@ -220,7 +228,7 @@ export function IconPicker({
       {err && <div className="-mt-1 text-xs text-destructive">{err}</div>}
 
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="mr-0.5 text-xs text-muted-foreground">颜色</span>
+        <span className="mr-0.5 text-xs text-muted-foreground">{t.iconEditor.color}</span>
         {SPACE_COLORS.map((c) => (
           <button
             type="button"
@@ -235,7 +243,7 @@ export function IconPicker({
             )}
           </button>
         ))}
-        <input type="color" value={color} onChange={(e) => pickColor(e.target.value)} className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0" aria-label="自定义颜色" />
+        <input type="color" value={color} onChange={(e) => pickColor(e.target.value)} className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0" aria-label={t.iconEditor.customColor} />
       </div>
     </div>
   );

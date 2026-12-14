@@ -4,7 +4,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import type { Entry } from '@/core/model';
-import { t } from '@/i18n/zh';
+import { t } from '@/i18n';
 
 export interface EntrySaveInput {
   entry: Entry;

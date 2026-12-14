@@ -7,7 +7,7 @@ import { call } from '@/core/messages';
 import type { Entry, Group, Space } from '@/core/model';
 import type { Settings } from '@/core/settings';
 import type { UndoPatch } from '@/core/undo';
-import { t } from '@/i18n/zh';
+import { t } from '@/i18n/runtime';
 import { iconOf } from '@/components/app/space-icon';
 import { pulseSpace } from '@/components/motion/pulse';
 import type { ConvertSaveInput } from './editors/ConvertSpaceDialog';

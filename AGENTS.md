@@ -11,7 +11,7 @@ Chrome MV3 侧边栏插件，接管标签管理：条目是真身，Chrome 标�
 - 提交前跑 `pnpm run check`（类型检查 + 单元测试）。改到界面、后台事件流或调试桥时，还要跑 `pnpm e2e`。
 - 回复用简体中文；命令、报错原文、代码标识符保持原样。
 - 有分歧的行为不写死，做成设置项。其中「首次询问型」设置没有默认值（`undefined`），第一次遇到时在侧边栏询问；设置可以导入导出，已经有值就不再询问。见 `src/core/settings.ts`。
-- 界面文案放在 `src/i18n/zh.ts`。
+- 界面文案放在 `src/i18n/zh.ts` 和 `src/i18n/en.ts`，两套结构由 `zh.ts` 的 `Dictionary` 类型约束（漏 key 会编译失败）。界面组件用 `@/i18n` 的 `t`（按当前语言取值的 Proxy）和 `useLanguage()`，非 React 代码（引擎、后台、内容脚本、core）用 `@/i18n/runtime` 的 `t`；新增文案两套都要加。语言设置 `settings.language` 默认 `'auto'`（按 `navigator.languages` / `chrome.i18n.getUILanguage()` 判断中文或英文，其余回退英文），可在设置页 →「外观」→「界面语言」固定；切换时 `useLanguage` / `useSettings` 触发界面重渲染。页面标题、`<html lang>`、帮助文档（`docs/使用指南.md` / `docs/Guide.en.md`）和网页浮层都要跟着语言走；`_locales` 里是 manifest 的 Chrome 界面文案。
 - 做事的经验、踩过的坑写进本文件或 README，不要只记在 agent 自己的记忆里。
 
 # 结构
@@ -46,7 +46,7 @@ Chrome MV3 侧边栏插件，接管标签管理：条目是真身，Chrome 标�
 # 踩过的坑
 
 - Chrome 137+ 的正式版不支持 `--load-extension`：`pnpm dev` 不会自动启动浏览器（`webExt.disabled`），需要在 `chrome://extensions` 手动加载 `.output/chrome-mv3-dev`。
-- e2e 默认跑在本机正式版 Chrome 上（`e2e/launch.mjs`）：Puppeteer `installExtension` 装插件，Playwright `connectOverCDP` 操作。无界面 Chrome 默认声明没有可悬停的指针，Tailwind 的 `hover:`/`group-hover:`（`@media (hover: hover)`）不生效，启动器用 `--blink-settings` 把指针声明为鼠标。
+- e2e 默认跑在本机正式版 Chrome 上（`e2e/launch.mjs`）：Puppeteer `installExtension` 装插件，Playwright `connectOverCDP` 操作。无界面 Chrome 默认声明没有可悬停的指针，Tailwind 的 `hover:`/`group-hover:`（`@media (hover: hover)`）不生效，启动器用 `--blink-settings` 把指针声明为鼠标。启动器还固定 `--lang=zh-CN`（Chromium 同时设 `locale`），因为现有 e2e 断言都是中文界面；新增语言切换测试在 `e2e/i18n.mjs`，不要依赖宿主系统语言。
 - Playwright 缓存的 Chromium（`E2E_BROWSER=chromium`）一调用 `chrome.tabs.discard` 就崩溃，休眠检查会跳过。
 - dnd-kit 靠指针事件，e2e 里不能用 `locator.dragTo`（那是原生拖放），要用 `mouse.down` + 多步 `mouse.move` + `mouse.up`；虚拟滚动模式下的原生拖拽才用 `dragTo`。
 - SW 闲置约 30 秒就会重启：后台启动时不要做“清理”类的副作用（例如关掉界面标签），只在设置真正变化时做。
