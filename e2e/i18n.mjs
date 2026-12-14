@@ -44,6 +44,8 @@ try {
   await help.goto(`chrome-extension://${extId}/help.html`);
   await help.getByRole('heading', { name: 'tabspace User Guide', exact: true }).waitFor({ timeout: 5000 });
   check(true, '帮助页切到英文文档');
+  check((await help.locator('nav.help-toc').getAttribute('aria-label')) === 'Document outline', '帮助页大纲的无障碍名称是英文');
+  check((await help.locator('nav.help-toc a').first().getAttribute('aria-label')) === 'Core concepts', '帮助页大纲条目也是英文');
   // 关掉可能残留的首次询问，避免挡住后续操作
   if (await panel.getByRole('dialog').isVisible().catch(() => false)) {
     await panel.keyboard.press('Escape');
@@ -59,6 +61,7 @@ try {
   check(true, '切回简体中文后侧边栏也立刻恢复中文');
   await help.getByRole('heading', { name: 'tabspace 使用指南', exact: true }).waitFor({ timeout: 5000 });
   check(true, '帮助页也跟着切回中文');
+  check((await help.locator('nav.help-toc').getAttribute('aria-label')) === '文档大纲', '帮助页大纲的无障碍名称切回中文');
   check((await opt.evaluate(() => document.documentElement.lang)) === 'zh-CN', '页面 lang 回到 zh-CN');
 
   // 改回「跟随浏览器」：测试浏览器是中文，所以仍显示中文

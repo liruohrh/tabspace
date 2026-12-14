@@ -53,6 +53,7 @@ export const en: Dictionary = {
   spaceOrderChanged: 'Space order updated',
   mergedGroupTo: (source: string, target: string) => `Merged group “${source}” into “${target}”`,
   help: 'Help',
+  helpOutline: 'Document outline',
   tempToDefault: 'Move all to Default',
   tempToNewGroup: 'Move all to new group…',
   keepAliveGroup: 'Keep whole group alive (no auto-sleep/close)',

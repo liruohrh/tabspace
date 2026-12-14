@@ -433,6 +433,31 @@ try {
   await help.goto(`chrome-extension://${extId}/help.html`);
   check(await help.getByRole('heading', { name: 'tabspace 使用指南' }).isVisible(), '使用帮助页渲染出文档');
   await help.setViewportSize({ width: 900, height: 900 });
+  const helpToc = help.locator('nav.help-toc');
+  check(await helpToc.isVisible(), '帮助页显示左侧大纲');
+  check((await helpToc.locator('a').count()) >= 13, `大纲列出二级和三级标题（${await helpToc.locator('a').count()} 项）`);
+  const helpCurrent = async () => (await helpToc.locator('a[aria-current="true"]').getAttribute('aria-label')) ?? '';
+  await help.evaluate(() => window.scrollTo(0, 1200));
+  await sleep(300);
+  const helpTocBox = await helpToc.boundingBox();
+  check(!!helpTocBox && Math.abs(helpTocBox.y - 40) < 2, `滚动帮助文档时大纲吸顶（y=${helpTocBox?.y}）`);
+  check((await helpToc.locator('a[aria-current="true"]').count()) === 1, '帮助页当前章节有高亮');
+  await helpToc.locator('a').last().click();
+  // 帮助文档很长，平滑滚动要几秒才到底；等滚动停下再断言
+  for (let i = 0; i < 40 && !(await help.evaluate(() => window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2)); i++) await sleep(200);
+  await sleep(300);
+  check((await helpCurrent()) === '常见问题', `点击大纲最后一项高亮它（${await helpCurrent()}）`);
+  await help.evaluate(() => window.scrollTo(0, 0));
+  await sleep(300);
+  check((await helpCurrent()) === '核心概念', `滚回顶部高亮大纲第一项（${await helpCurrent()}）`);
+  await help.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await sleep(300);
+  check((await helpCurrent()) === '常见问题', `滚到底部高亮大纲最后一项（${await helpCurrent()}）`);
+  await help.evaluate(() => window.scrollTo(0, 0));
+  await help.setViewportSize({ width: 520, height: 640 });
+  const narrowHelpToc = await helpToc.boundingBox();
+  check(!!narrowHelpToc && narrowHelpToc.width <= 50, `窄窗口帮助大纲收成序号栏（宽 ${narrowHelpToc?.width}）`);
+  await help.setViewportSize({ width: 900, height: 900 });
   await help.screenshot({ path: 'e2e/help.png' });
 } catch (e) {
   failures++;
