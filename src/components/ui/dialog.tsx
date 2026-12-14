@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils"
 import { Dialog as DialogPrimitive } from "radix-ui"
 
 import { Button } from "@/components/ui/button"
+import { t } from "@/i18n/zh"
 import { XIcon } from "lucide-react"
 
 function Dialog({
@@ -76,7 +77,7 @@ function DialogContent({
             >
               <XIcon
               />
-              <span className="sr-only">Close</span>
+              <span className="sr-only">{t.close}</span>
             </Button>
           </DialogPrimitive.Close>
         )}
@@ -115,7 +116,7 @@ function DialogFooter({
       {children}
       {showCloseButton && (
         <DialogPrimitive.Close asChild>
-          <Button variant="outline">Close</Button>
+          <Button variant="outline">{t.close}</Button>
         </DialogPrimitive.Close>
       )}
     </div>
@@ -130,7 +131,8 @@ function DialogTitle({
     <DialogPrimitive.Title
       data-slot="dialog-title"
       className={cn(
-        "text-base leading-none font-medium",
+        // 右上角有关闭按钮，标题留出位置，长标题换行也不会盖住它
+        "pr-8 text-base leading-none font-medium",
         className
       )}
       {...props}

@@ -33,7 +33,7 @@ export function SelectionBar({
           {t.keep}
         </Button>
         <Button variant="ghost" size="xs" onClick={onMove}>
-          {t.moveTo}
+          {t.move}
         </Button>
         <Button variant="ghost" size="xs" onClick={onClose}>
           {t.close}

@@ -62,7 +62,8 @@ export function DialogHost({ children }: { children: ReactNode }) {
     <Ctx.Provider value={api}>
       {children}
       <Dialog open={!!req} onOpenChange={(o) => !o && close(cancelValue)}>
-        <DialogContent showCloseButton={false} className="gap-3 sm:max-w-sm" aria-describedby={undefined}>
+        {/* 默认带右上角关闭按钮（X）：取消时返回 null / false；Esc、点外部同样取消 */}
+        <DialogContent className="gap-3 sm:max-w-sm" aria-describedby={undefined}>
           <DialogHeader>
             <DialogTitle className="leading-snug">{r?.title}</DialogTitle>
           </DialogHeader>

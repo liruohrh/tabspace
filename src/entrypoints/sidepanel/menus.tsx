@@ -1,5 +1,6 @@
 import {
   AlarmClock,
+  ArrowRightLeft,
   BookOpen,
   Bug,
   Copy,
@@ -15,6 +16,7 @@ import {
   Pin,
   Plus,
   Power,
+  RefreshCw,
   RotateCcw,
   Settings as Gear,
   Sun,
@@ -24,7 +26,6 @@ import {
 import { useCallback } from 'react';
 import type { Dialogs } from '@/components/app/dialogs';
 import type { MenuAnchor, MenuItem } from '@/components/app/point-menu';
-import { SpaceIconView } from '@/components/app/space-icon';
 import { call } from '@/core/messages';
 import type { Entry, Group, Space } from '@/core/model';
 import { NO_TAB } from '@/core/model';
@@ -51,39 +52,27 @@ interface Deps {
   /** 对条目的留下 / 关闭 / 移除（作用于整个选择时会清空选择） */
   onEntryAction(a: 'keep' | 'close' | 'remove', e: Entry): void;
   openMenu(at: MenuAnchor, items: MenuItem[]): void;
+  /** 打开「移动…」选择器（App 挂载 MovePicker；有 groupId = 移到分组，只有 spaceId = 移到该 Space） */
+  openMovePicker(ids: string[], anchor: MenuAnchor): void;
   showRemoved(): void;
 }
 
 /** 侧边栏各处的菜单内容（右键条目 / 分组 / Space，≡ 主菜单，多选条的「移到…」） */
-export function usePanelMenus({ settings, windowId, activeTabId, data, actions, dialogs, targetsOf, onEntryAction, openMenu, showRemoved }: Deps) {
-  const { spaces, spaceId, space, groups, rawGroups } = data;
+export function usePanelMenus({
+  settings,
+  windowId,
+  activeTabId,
+  data,
+  actions,
+  dialogs,
+  targetsOf,
+  onEntryAction,
+  openMenu,
+  openMovePicker,
+  showRemoved,
+}: Deps) {
+  const { spaces, space, rawGroups } = data;
   const globalDiscard = settings?.autoDiscard.enabled ? settings.autoDiscard.minutes : null;
-
-  /** 「移到分组 ▸」「移到 Space ▸」 */
-  const moveItems = useCallback(
-    (ids: string[]): MenuItem[] => [
-      {
-        label: t.moveToGroup,
-        icon: <FolderInput />,
-        submenu: groups
-          .filter((g) => g.kind !== 'temp')
-          .map((g) => ({ label: g.kind === 'default' ? t.default : g.name, onSelect: () => actions.moveEntries(ids, g.id, null) })),
-      },
-      ...(spaces.length > 1
-        ? [
-            {
-              label: t.moveToSpace,
-              icon: <PanelRight />,
-              // 放进目标 Space 的默认分组；临时条目进它的临时区
-              submenu: spaces
-                .filter((s) => s.id !== spaceId)
-                .map((s) => ({ label: s.name, icon: <SpaceIconView space={s} size={14} />, onSelect: () => actions.moveToSpace(ids, s.id) })),
-            },
-          ]
-        : []),
-    ],
-    [groups, spaces, spaceId, actions],
-  );
 
   /** 「休眠时间 ▸」：跟随上一级 / 常用时长 / 自定义 */
   const discardMenu = useCallback(
@@ -117,15 +106,21 @@ export function usePanelMenus({ settings, windowId, activeTabId, data, actions, 
   const entryMenu = useCallback(
     (ev: React.MouseEvent, e: Entry) => {
       const ids = targetsOf(e.id);
+      // 选择器锚定在右键的位置；菜单项选中后菜单会关掉，再用捕获的坐标打开 MovePicker
+      const anchor = at(ev);
       const group = rawGroups.find((g) => g.id === e.groupId);
       const temp = group?.kind === 'temp';
       const open = e.tabId !== NO_TAB;
       const host = hostOf(e.url);
-      openMenu(at(ev), [
+      openMenu(anchor, [
         { label: t.open, onSelect: () => actions.openEntry(e) },
         ...(temp ? [{ label: t.keep, icon: <Pin />, onSelect: () => onEntryAction('keep', e) }] : []),
         SEP,
-        ...moveItems(ids),
+        { label: t.editEntry, icon: <Pencil />, onSelect: () => actions.editEntry(e) },
+        { label: t.newTabBelow, icon: <Plus />, onSelect: () => actions.newTabBelow(e) },
+        { label: t.refresh, icon: <RefreshCw />, disabled: !open, onSelect: () => actions.reloadEntry(e) },
+        SEP,
+        { label: t.move, icon: <ArrowRightLeft />, onSelect: () => openMovePicker(ids, anchor) },
         SEP,
         { label: t.keepAlive, icon: <Zap />, checked: e.keepAlive, onSelect: () => void guard(() => call('setKeepAlive', 'entry', ids, !e.keepAlive)) },
         discardMenu('entry', ids, e.discardMinutes, group?.discardMinutes ?? globalDiscard),
@@ -151,7 +146,7 @@ export function usePanelMenus({ settings, windowId, activeTabId, data, actions, 
         { label: t.remove, icon: <Trash2 />, danger: true, onSelect: () => onEntryAction('remove', e) },
       ]);
     },
-    [targetsOf, onEntryAction, rawGroups, settings, moveItems, actions, activeTabId, discardMenu, globalDiscard, openMenu],
+    [targetsOf, onEntryAction, rawGroups, settings, actions, activeTabId, discardMenu, globalDiscard, openMenu, openMovePicker],
   );
 
   const groupMenu = useCallback(
@@ -171,7 +166,7 @@ export function usePanelMenus({ settings, windowId, activeTabId, data, actions, 
             ]),
         { label: t.keepAlive, icon: <Zap />, checked: g.keepAlive, onSelect: run('keepAlive') },
         discardMenu('group', [g.id], g.discardMinutes, globalDiscard),
-        { label: g.kind === 'normal' ? t.editGroup : t.editGroupFixed, icon: <Pencil />, onSelect: run('rename') },
+        { label: g.kind === 'normal' ? t.editGroup : t.editGroupFixed, icon: <Pencil />, onSelect: () => actions.editGroup(g) },
         SEP,
         ...(temp ? [{ label: t.clearTemp, icon: <Trash2 />, danger: true, onSelect: run('clearTemp') }] : []),
         ...(g.kind === 'normal' ? [{ label: t.deleteGroup, icon: <Trash2 />, danger: true, onSelect: run('delete') }] : []),
@@ -195,6 +190,8 @@ export function usePanelMenus({ settings, windowId, activeTabId, data, actions, 
           onSelect: () => void actions.setSpacePinned(s, !s.pinned),
         },
         { label: t.keepAlive, icon: <Zap />, checked: s.keepAlive, onSelect: () => void guard(() => call('setKeepAlive', 'space', [s.id], !s.keepAlive)) },
+        SEP,
+        { label: t.convertSpaceToGroup, icon: <FolderInput />, onSelect: () => actions.convertSpace(s) },
         SEP,
         { label: t.deleteSpace, icon: <Trash2 />, danger: true, disabled: spaces.length <= 1, onSelect: () => void actions.deleteSpace(s) },
       ]);
@@ -260,8 +257,8 @@ export function usePanelMenus({ settings, windowId, activeTabId, data, actions, 
     [actions, space, showRemoved, appearanceMenu, windowId, openMenu],
   );
 
-  /** 多选条上的「移到…」 */
-  const moveMenu = useCallback((ev: React.MouseEvent, ids: string[]) => openMenu(at(ev), moveItems(ids)), [moveItems, openMenu]);
+  /** 多选条上的「移到…」：和条目右键「移动…」共用同一个选择器 */
+  const moveMenu = useCallback((ev: React.MouseEvent, ids: string[]) => openMovePicker(ids, at(ev)), [openMovePicker]);
 
   return { entryMenu, groupMenu, spaceMenu, mainMenu, moveMenu };
 }

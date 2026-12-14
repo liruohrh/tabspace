@@ -36,10 +36,14 @@ export interface EntryListProps {
   onGroupAction(action: GroupAction, group: Group): void;
   onDropEntries(ids: string[], groupId: string, beforeEntryId: string | null): void;
   onDropGroup(groupId: string, beforeGroupId: string | null): void;
-  /** 是否可以拖动分组换顺序（排序设置不是自定义时不行） */
+  /** 是否可以拖动分组换顺序（排序设置不是自定义时不行；自动排序下分组仍可拖去合并 / 移到别的 Space） */
   canReorderGroups: boolean;
   /** 拖到顶部 Space 图标上（拖拽库模式下由列表统一处理） */
   onDropToSpace(ids: string[], spaceId: string): void;
+  /** 拖分组到顶部 Space 图标上：把分组移到该 Space（独立分组）；拖拽库模式下由列表统一处理 */
+  onDropGroupToSpace(groupId: string, spaceId: string): void;
+  /** 拖分组到另一分组（标题行中间 / 该组条目 / 空组占位 / 其他 Space / 临时区 / 默认分组）= 合并进目标分组 */
+  onMergeGroup(sourceGroupId: string, targetGroupId: string): void;
 }
 
 /** 行高（虚拟滚动按这个估算；普通列表用作最小高度） */

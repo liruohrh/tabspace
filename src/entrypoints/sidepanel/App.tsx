@@ -3,16 +3,19 @@ import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { motion } from 'motion/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useDialogs } from '@/components/app/dialogs';
-import { usePointMenu } from '@/components/app/point-menu';
+import { type MenuAnchor, usePointMenu } from '@/components/app/point-menu';
 import { ease } from '@/components/motion/springs';
 import { Skeleton } from '@/components/ui/skeleton';
 import { call } from '@/core/messages';
 import type { SearchPick } from '@/core/search';
-import type { Entry, Group } from '@/core/model';
+import type { Entry, Group, Space } from '@/core/model';
 import { useSettings } from '@/hooks/useSettings';
 import { cn } from '@/lib/utils';
 import { guard, usePanelActions } from './actions';
 import { DupAsks } from './DupAsks';
+import { ConvertSpaceDialog } from './editors/ConvertSpaceDialog';
+import { EntryEditorDialog } from './editors/EntryEditorDialog';
+import { GroupEditorDialog, type GroupEditorState } from './editors/GroupEditorDialog';
 import { useBackgroundAsks } from './hooks/useBackgroundAsks';
 import { useFocusSearch } from './hooks/useFocusSearch';
 import { useHotkeys } from './hooks/useHotkeys';
@@ -26,6 +29,7 @@ import type { EntryListHandle } from './list/model';
 import { SortableEntryList } from './list/SortableList';
 import { VirtualEntryList } from './list/VirtualList';
 import { usePanelMenus } from './menus';
+import { MovePicker } from './MovePicker';
 import { RemovedView } from './RemovedView';
 import { SearchBar } from './SearchBar';
 import { SearchResults } from './SearchResults';
@@ -53,6 +57,12 @@ export function App() {
   const [onlyOpen, setOnlyOpen] = useState(() => localStorage.getItem('onlyOpen') === '1');
   const [view, setView] = useState<'list' | 'removed'>('list');
   const [editor, setEditor] = useState<Omit<IconEditorProps, 'onClose'> | null>(null);
+  // 条目编辑 / 分组编辑 / Space 转分组 三个宽对话框
+  const [entryEditor, setEntryEditor] = useState<Entry | null>(null);
+  const [groupEditor, setGroupEditor] = useState<GroupEditorState | null>(null);
+  const [convertSpace, setConvertSpace] = useState<{ space: Space; targetSpaceId?: string } | null>(null);
+  /** 右键 / 多选条打开的「移动…」搜索选择器 */
+  const [movePicker, setMovePicker] = useState<{ ids: string[]; anchor: MenuAnchor } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<EntryListHandle>(null);
   const resultsRef = useRef<SearchPick[]>([]);
@@ -63,13 +73,25 @@ export function App() {
 
   // ---- 数据 ----
   const data = useSpaceData(windowId, settings, searching);
-  const { spaces, spaceId, space, groups, rawGroups, entries } = data;
+  const { spaces, spaceId, space, groups, rawGroups, entries, allGroups } = data;
   const sleepSoon = useSleepSoon({ settings, entries, groups: rawGroups, space, activeTabId });
   const dupAsks = useBackgroundAsks(data.asks, settings, windowId, dialogs);
 
   // ---- 操作与菜单 ----
   const resetSearch = useCallback(() => setQuery(''), []);
-  const actions = usePanelActions({ settings, windowId, data, dialogs, openEditor: setEditor, resetSearch });
+  const openConvertSpace = useCallback((s: Space | null, targetSpaceId?: string) => setConvertSpace(s ? { space: s, targetSpaceId } : null), []);
+  const openMovePicker = useCallback((ids: string[], anchor: MenuAnchor) => setMovePicker({ ids, anchor }), []);
+  const actions = usePanelActions({
+    settings,
+    windowId,
+    data,
+    dialogs,
+    openEditor: setEditor,
+    openEntryEditor: setEntryEditor,
+    openGroupEditor: setGroupEditor,
+    openConvertSpace,
+    resetSearch,
+  });
   const sel = useSelection(spaceId, entries, actions.openEntry);
   const menu = usePointMenu();
   /** 对条目的操作：点的条目在多选里时作用于整个选择，之后清空选择 */
@@ -90,6 +112,7 @@ export function App() {
     targetsOf: sel.targetsOf,
     onEntryAction,
     openMenu: menu.open,
+    openMovePicker,
     showRemoved: () => setView('removed'),
   });
   /** 搜索结果：Space 切过去；分组切到它所在的 Space、展开并滚过去；条目打开 */
@@ -157,14 +180,6 @@ export function App() {
   // 拖动 5px 才算拖拽，普通点击不受影响；键盘：聚焦条目后按空格/回车开始拖动
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
 
-  // 切换 Space 时列表从切换方向滑入：往右边的 Space 切，新列表从右侧进来
-  const spaceIndex = spaces.findIndex((s) => s.id === spaceId);
-  const prevIndex = useRef(spaceIndex);
-  const slideDir = spaceIndex === prevIndex.current ? 1 : Math.sign(spaceIndex - prevIndex.current);
-  useEffect(() => {
-    prevIndex.current = spaceIndex;
-  }, [spaceIndex]);
-
   if (!settings || windowId === null || !space) return <Loading />;
 
   const ListView = settings.virtualList ? VirtualEntryList : SortableEntryList;
@@ -182,6 +197,12 @@ export function App() {
             actions.moveToSpace(ids, sid);
             sel.clear();
           }}
+          onDropGroupToSpace={(gid, sid) => actions.moveGroupToSpace(gid, sid)}
+          onConvertSpaceToSpace={(fromId, toId) => {
+            const src = spaces.find((s) => s.id === fromId);
+            if (src && fromId !== toId) actions.convertSpace(src, toId);
+          }}
+          onHoverSpace={(sid) => actions.hoverSwitchSpace(sid)}
           onReorder={(id, before) => {
             if (settings.spaceSort !== 'custom') return;
             void guard(() => call('reorderSpace', id, before));
@@ -242,11 +263,12 @@ export function App() {
 
       {/* 主体：列表 / 搜索结果 / 最近移除 */}
       <div className="relative mt-1.5 flex min-h-0 flex-1 flex-col">
-        {/* 只做进场：旧视图立即移除，不和新视图同时存在 */}
+        {/* 只做进场：旧视图立即移除，不和新视图同时存在。
+            列表 key 不跟随 spaceId：拖动悬停切换 Space 时列表不能卸载，否则 dnd-kit 的拖拽会中断 */}
         <motion.div
-            key={view === 'removed' ? 'removed' : searching ? 'search' : 'list:' + spaceId}
+            key={view === 'removed' ? 'removed' : searching ? 'search' : 'list'}
             className="flex min-h-0 flex-1 flex-col"
-            initial={{ opacity: 0, x: view === 'list' && !searching ? 16 * slideDir : 0, y: view === 'list' && !searching ? 0 : 6 }}
+            initial={{ opacity: 0, y: view === 'list' && !searching ? 0 : 6 }}
             animate={{ opacity: 1, x: 0, y: 0 }}
             transition={{ duration: 0.22, ease: ease.out }}
           >
@@ -300,6 +322,8 @@ export function App() {
                   actions.moveToSpace(ids, sid);
                   sel.clear();
                 }}
+                onDropGroupToSpace={(gid, sid) => actions.moveGroupToSpace(gid, sid)}
+                onMergeGroup={(src, tgt) => actions.mergeGroup(src, tgt)}
               />
             )}
         </motion.div>
@@ -307,7 +331,39 @@ export function App() {
 
       {dupAsks.length > 0 && <DupAsks asks={dupAsks} windowId={windowId} />}
       {menu.element}
+      {movePicker && (
+        <MovePicker
+          ids={movePicker.ids}
+          spaces={spaces}
+          groups={allGroups}
+          currentSpaceId={spaceId}
+          anchor={movePicker.anchor}
+          onClose={() => setMovePicker(null)}
+          onMove={(target) => actions.moveFromPicker(movePicker.ids, target)}
+        />
+      )}
       {editor && <IconEditor {...editor} onClose={() => setEditor(null)} />}
+      {entryEditor && <EntryEditorDialog entry={entryEditor} onClose={() => setEntryEditor(null)} onSave={actions.saveEntry} />}
+      {groupEditor && (
+        <GroupEditorDialog
+          state={groupEditor}
+          spaces={spaces}
+          groups={allGroups}
+          currentSpaceId={spaceId}
+          onClose={() => setGroupEditor(null)}
+          onSave={actions.saveGroup}
+        />
+      )}
+      {convertSpace && (
+        <ConvertSpaceDialog
+          space={convertSpace.space}
+          spaces={spaces}
+          groups={allGroups}
+          initialTargetSpaceId={convertSpace.targetSpaceId}
+          onClose={() => setConvertSpace(null)}
+          onSave={actions.saveConvert}
+        />
+      )}
     </div>
   );
   const wrapped = (

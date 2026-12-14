@@ -198,14 +198,20 @@ try {
   await setLabel('name');
   await sleep(300);
 
-  // 右键菜单：移到分组 / 移到 Space 分开
+  // 右键菜单：旧的「移到分组 / 移到 Space」子菜单合并成「移动…」+ 带搜索的选择器
   await panel.getByText('页面 alpha').click({ button: 'right' });
   await sleep(200);
-  check(await panel.getByText('移到 Space').isVisible(), '右键菜单有「移到 Space」');
-  await panel.getByText('移到 Space').hover();
-  await sleep(200);
-  check(await panel.locator('[data-menu]').getByText('个人').isVisible(), '「移到 Space」子菜单列出其他 Space');
+  check(await panel.locator('[data-menu]').getByText('移动…', { exact: true }).isVisible(), '右键菜单有「移动…」');
+  check((await panel.locator('[data-menu]').getByText('移到 Space', { exact: true }).count()) === 0, '右键菜单不再有「移到 Space」子菜单');
+  await sleep(200); // 右键菜单 250ms 防误触
+  await panel.locator('[data-menu]').getByText('移动…', { exact: true }).click();
+  const picker = panel.locator('[data-move-picker]');
+  await picker.waitFor({ state: 'visible', timeout: 3000 });
+  check(await panel.getByLabel('搜索目标 Space 或分组').isVisible(), '「移动…」打开带搜索框的选择器');
+  check(await picker.locator('[data-move-kind="space"][aria-disabled="true"]').isVisible(), '选择器里当前 Space 标题不可选');
+  check((await picker.locator('[data-move-option][data-move-kind="space"]').filter({ hasText: '移到这个 Space' }).count()) > 0, '选择器列出其他 Space（移到这个 Space）');
   await panel.keyboard.press('Escape');
+  await picker.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {});
   await sleep(200);
 
   const titles = () => panel.$$eval('span.truncate', (els) => els.map((e) => e.textContent).filter((x) => x?.startsWith('页面')));
