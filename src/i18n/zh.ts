@@ -32,6 +32,8 @@ export const zh = {
   movePickerEmpty: '没有匹配的 Space 或分组',
   movePickerCurrent: '当前',
   movePickerSpaceHint: '移到这个 Space',
+  locateCurrentTab: '定位当前标签页',
+  locateNotFound: '没有找到当前标签页对应的条目',
   help: '使用帮助',
   tempToDefault: '全部移到默认分组',
   tempToNewGroup: '全部移入新分组…',

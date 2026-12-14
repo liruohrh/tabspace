@@ -8,6 +8,7 @@ import {
   FolderPlus,
   History,
   Link2,
+  LocateFixed,
   Moon,
   Monitor,
   Palette,
@@ -54,6 +55,8 @@ interface Deps {
   openMenu(at: MenuAnchor, items: MenuItem[]): void;
   /** 打开「移动…」选择器（App 挂载 MovePicker；有 groupId = 移到分组，只有 spaceId = 移到该 Space） */
   openMovePicker(ids: string[], anchor: MenuAnchor): void;
+  /** 定位当前标签页：切到它所在的 Space、展开分组并滚动到条目 */
+  locateCurrentTab(): void;
   showRemoved(): void;
 }
 
@@ -69,6 +72,7 @@ export function usePanelMenus({
   onEntryAction,
   openMenu,
   openMovePicker,
+  locateCurrentTab,
   showRemoved,
 }: Deps) {
   const { spaces, space, rawGroups } = data;
@@ -241,6 +245,7 @@ export function usePanelMenus({
         { label: t.newGroup, icon: <FolderPlus />, onSelect: () => actions.editGroup() },
         { label: t.newSpace, icon: <Plus />, onSelect: () => actions.editSpace() },
         { label: t.editSpace, icon: <Pencil />, onSelect: () => space && actions.editSpace(space) },
+        { label: t.locateCurrentTab, icon: <LocateFixed />, onSelect: locateCurrentTab },
         SEP,
         { label: t.recentlyRemoved, icon: <History />, onSelect: showRemoved },
         { label: t.mergeDuplicates, icon: <Link2 />, onSelect: () => void actions.mergeDuplicates() },
@@ -254,7 +259,7 @@ export function usePanelMenus({
         { label: t.help, icon: <BookOpen />, onSelect: () => void chrome.tabs.create({ url: chrome.runtime.getURL('/help.html') }) },
       ]);
     },
-    [actions, space, showRemoved, appearanceMenu, windowId, openMenu],
+    [actions, space, showRemoved, appearanceMenu, windowId, openMenu, locateCurrentTab],
   );
 
   /** 多选条上的「移到…」：和条目右键「移动…」共用同一个选择器 */
