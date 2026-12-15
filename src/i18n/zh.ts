@@ -286,7 +286,6 @@ export const zh = {
     sortRecent: '按最近使用（最近的在前）',
     sections: {
       appearance: '外观',
-      'first-ask': '首次询问的选择',
       ui: '界面',
       sort: '排序',
       tabs: '标签行为',
@@ -315,7 +314,6 @@ export const zh = {
     appearanceDesc: '每个配色主题都有浅色和深色两套。切换时立即生效，所有打开的 tabspace 页面都会跟着变。',
     colorModeLabel: '明暗',
     colorModeHint: '跟随系统时，系统切换深浅色，界面也跟着切换。',
-    firstAskDesc: '这些行为因人而异，第一次遇到时会在侧边栏询问；在这里可以改，也可以清空让它重新询问。',
     spaceSwitchLabel: '切换 Space 时',
     spaceSwitchHint: '关闭：标签栏只留当前 Space，切回时恢复并切到目标 Space 的标签；保持：只切换侧边栏，当前标签不变。',
     linkOpenLabel: '从分组页面点链接新开的标签',

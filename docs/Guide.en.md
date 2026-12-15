@@ -113,7 +113,7 @@ Chrome's native tab order automatically follows the side panel, so `Ctrl+Tab` cy
 - **Edit**: double-click the Space title row (or the current Space icon), or right-click a Space icon → Edit Space.
 - **Switch**: click the icon; `Alt+1` to `Alt+9` (when the side panel has focus, in the same order as the Space bar); search in More and click; or swipe left/right on the trackpad on the list below. After switching, the list returns to the top and does not auto-scroll to the target Space's current tab (switching tabs within the same Space still scrolls the current entry into view; use the crosshair next to the search box to locate the current tab). Whether Chrome's current tab follows depends on the setting below; explicit actions such as clicking an entry, locating the current tab, or clicking a search result still switch to that tab.
 - **Scrolling**: in the horizontal layout, when there are more Spaces than fit, scroll the Space bar horizontally with the mouse wheel (vertical also works) or trackpad; left/right swipes then scroll the bar without switching Spaces.
-- **What happens to old Space tabs on switch**: asked on the first switch, changeable later in Settings:
+- **What happens to old Space tabs on switch**: asked on the first switch, changeable later in Settings → Tab behavior → When switching Spaces:
   - **Close them and restore when switching back**: the Chrome tab strip keeps only the current Space's tabs (least memory); after switching, Chrome activates the target Space's most recently used tab (opening one for an empty Space); switching back restores tabs asleep. In-page state (scroll position, unsaved forms) is lost.
   - **Keep them open and only switch the side panel**: switching Spaces only changes which Space the side panel shows and **does not close or activate any tabs**; the current Chrome tab stays where it is (possibly still in the previous Space); tabs stay open (and may be auto-slept) with page state intact. A tabspace UI tab pinned to the tab strip is never switched away in either mode.
 - **Multiple windows**: each Chrome window's side panel can show a different Space, or the same one. Clicking an entry open in another window moves it to the current window (changeable to jump instead).
@@ -158,7 +158,7 @@ To see why a tab is not sleeping and when it will: ≡ menu → Logs & debug →
 
 ### When reopening the browser
 
-When you close Chrome and reopen it, you can choose whether to restore tabs that were open last time. The first time this happens, the side panel asks; afterwards change it in Settings → First-ask choices → When reopening the browser (or clear it to be asked again):
+When you close Chrome and reopen it, you can choose whether to restore tabs that were open last time. The first time this happens, the side panel asks; afterwards change it in Settings → Tab behavior → When reopening the browser (or clear it to be asked again):
 
 - **Restore previously open tabs**: entries open before closing reopen (loaded then auto-slept, click to use) and each window's previous Space is restored; tabs restored by Chrome itself match back directly, with no duplication.
 - **Do not restore automatically**: open no extra tabs; only match Chrome-restored tabs back to entries.
@@ -167,12 +167,12 @@ If you do not want to configure it on the first restart, just dismiss the prompt
 
 ## 8. Duplicate URLs
 
-When opening a URL that already exists, the first time asks you: **Ask me** (a bottom prompt with Go to existing / Keep both), or **Jump to the existing entry** (closes the newly opened tab automatically).
+When opening a URL that already exists, the first time asks you: **Ask me** (a bottom prompt with Go to existing / Keep both), or **Jump to the existing entry** (closes the newly opened tab automatically). Change it later in Settings → Tab behavior → When opening a URL that already exists.
 ≡ menu → Merge duplicate entries cleans duplicates in the current Space at once (undoable).
 
 ## 9. Settings, first asks, import / export
 
-- Behaviors with room for disagreement are settings. Four **first-ask** settings **have no default**: Space switching, where link-opened tabs go, duplicate URL handling, and whether to restore previously open tabs when reopening the browser. The first time each matters, a dialog asks and saves your choice; change it in Settings at any time, or clear it to be asked again.
+- Behaviors with room for disagreement are settings. Four **first-ask** settings **have no default**: Space switching, where link-opened tabs go, duplicate URL handling, and whether to restore previously open tabs when reopening the browser. The first time each matters, a dialog asks and saves your choice; change it in Settings → Tab behavior at any time, or clear it to be asked again.
 - **Sync**: settings sync automatically with your Chrome account; synced or imported settings are not asked again.
 - **Import / export**: Settings → Import / export can export settings only, data only, or everything. Importing data offers Merge or Replace.
 - **Import from OneTab**: choose a OneTab HTML export at the same place. Each top-level record becomes a Space, nested groups in a record become groups, and links directly under a record go into that Space's Default group; same-name Spaces / groups are reused, and the same URL (ignoring `#hash`) keeps only the first occurrence. You can also import simple JSON like `{"format":"tabspace-links","spaces":[{"name":"Work","links":["https://…"],"groups":[{"name":"Docs","links":[{"url":"https://…","title":"…"}]}]}]}`.

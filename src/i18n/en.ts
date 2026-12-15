@@ -298,7 +298,6 @@ export const en: Dictionary = {
     sortRecent: 'By recently used (most recent first)',
     sections: {
       appearance: 'Appearance',
-      'first-ask': 'First-ask choices',
       ui: 'Interface',
       sort: 'Sorting',
       tabs: 'Tab behavior',
@@ -328,8 +327,6 @@ export const en: Dictionary = {
     appearanceDesc: 'Every color theme has a light and a dark variant. Changes apply immediately to every open tabspace page.',
     colorModeLabel: 'Light / dark',
     colorModeHint: 'Follow system switches the interface along with your OS appearance.',
-    firstAskDesc:
-      'These choices vary by user, so they are asked in the side panel the first time they matter. You can change them here or clear them to be asked again.',
     spaceSwitchLabel: 'When switching Spaces',
     spaceSwitchHint:
       'Close: only the current Space keeps its tabs; switching back restores its tabs and activates the target Space tab. Keep: only the side panel view changes; the current tab stays put.',

@@ -1,4 +1,4 @@
-import { ArrowUpDown, Bug, Download, Keyboard, LayoutPanelLeft, Palette, Recycle, Settings2, Sparkles, Upload } from 'lucide-react';
+import { ArrowUpDown, Bug, Download, Keyboard, LayoutPanelLeft, Palette, Recycle, Settings2, Upload } from 'lucide-react';
 import { motion } from 'motion/react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -37,7 +37,6 @@ function download(name: string, data: unknown) {
 
 const SECTIONS = [
   { id: 'appearance', icon: Palette },
-  { id: 'first-ask', icon: Sparkles },
   { id: 'ui', icon: LayoutPanelLeft },
   { id: 'sort', icon: ArrowUpDown },
   { id: 'tabs', icon: Settings2 },
@@ -274,21 +273,6 @@ export function Options() {
             </SettingRow>
           </Section>
 
-          <Section id="first-ask" desc={t.options.firstAskDesc}>
-            <SettingRow label={t.startupRestoreSetting} hint={t.startupRestoreSettingHint}>
-              <ChoiceSelect value={s.startupRestore} options={askOpts('startupRestore') as [Settings['startupRestore'] & string, string][]} onChange={(v) => set({ startupRestore: v })} />
-            </SettingRow>
-            <SettingRow label={t.options.spaceSwitchLabel} hint={t.options.spaceSwitchHint}>
-              <ChoiceSelect value={s.spaceSwitchMode} options={askOpts('spaceSwitchMode') as [Settings['spaceSwitchMode'] & string, string][]} onChange={(v) => set({ spaceSwitchMode: v })} />
-            </SettingRow>
-            <SettingRow label={t.options.linkOpenLabel}>
-              <ChoiceSelect value={s.linkOpenTarget} options={askOpts('linkOpenTarget') as [Settings['linkOpenTarget'] & string, string][]} onChange={(v) => set({ linkOpenTarget: v })} />
-            </SettingRow>
-            <SettingRow label={t.options.duplicateLabel}>
-              <ChoiceSelect value={s.duplicateAction} options={askOpts('duplicateAction') as [Settings['duplicateAction'] & string, string][]} onChange={(v) => set({ duplicateAction: v })} />
-            </SettingRow>
-          </Section>
-
           <Section id="ui">
             <SettingRow label={t.options.uiModeLabel} hint={t.options.uiModeHint}>
               <ChoiceSelect
@@ -415,6 +399,18 @@ export function Options() {
             </SettingRow>
             <SettingRow label={t.options.syncTabOrderLabel} hint={t.options.syncTabOrderHint}>
               <Switch checked={s.syncTabOrder} onCheckedChange={(v) => set({ syncTabOrder: v })} />
+            </SettingRow>
+            <SettingRow label={t.options.duplicateLabel}>
+              <ChoiceSelect value={s.duplicateAction} options={askOpts('duplicateAction') as [Settings['duplicateAction'] & string, string][]} onChange={(v) => set({ duplicateAction: v })} />
+            </SettingRow>
+            <SettingRow label={t.options.linkOpenLabel}>
+              <ChoiceSelect value={s.linkOpenTarget} options={askOpts('linkOpenTarget') as [Settings['linkOpenTarget'] & string, string][]} onChange={(v) => set({ linkOpenTarget: v })} />
+            </SettingRow>
+            <SettingRow label={t.options.spaceSwitchLabel} hint={t.options.spaceSwitchHint}>
+              <ChoiceSelect value={s.spaceSwitchMode} options={askOpts('spaceSwitchMode') as [Settings['spaceSwitchMode'] & string, string][]} onChange={(v) => set({ spaceSwitchMode: v })} />
+            </SettingRow>
+            <SettingRow label={t.startupRestoreSetting} hint={t.startupRestoreSettingHint}>
+              <ChoiceSelect value={s.startupRestore} options={askOpts('startupRestore') as [Settings['startupRestore'] & string, string][]} onChange={(v) => set({ startupRestore: v })} />
             </SettingRow>
           </Section>
 

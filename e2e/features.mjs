@@ -2205,8 +2205,15 @@ try {
     const opt = await optP;
     await opt.waitForLoadState();
     await sleep(1000);
-    const startupRow = opt.locator('div.items-start').filter({ hasText: '重新打开浏览器时' }).first();
-    check(await startupRow.isVisible(), '设置页「首次询问的选择」里有「重新打开浏览器时」');
+    const tabsCard = opt.locator('#tabs');
+    const startupRow = tabsCard.locator('div.items-start').filter({ hasText: '重新打开浏览器时' }).first();
+    check(await startupRow.isVisible(), '设置页「标签行为」里有「重新打开浏览器时」');
+    const tabsText = await tabsCard.innerText();
+    check(
+      ['切换 Space 时', '从分组页面点链接新开的标签', '打开已存在的网址时'].every((label) => tabsText.includes(label)),
+      '其他首次询问项也按分类放进「标签行为」',
+    );
+    check((await opt.getByText('首次询问的选择').count()) === 0, '设置页没有单独的「首次询问的选择」分区');
     const shown = (await startupRow.getByRole('combobox').innerText()).trim();
     check(shown.includes('恢复上次打开的标签'), `设置页显示已保存的选择（${shown}）`);
 
