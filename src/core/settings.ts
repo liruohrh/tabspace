@@ -8,18 +8,23 @@
 export type SortMode = 'custom' | 'name' | 'recent';
 export const SORT_MODES = ['custom', 'name', 'recent'] as const;
 
+/** 重复网址检查范围：space = 只比较当前 Space；all = 所有 Space */
+export type DuplicateScope = 'space' | 'all';
+
 export interface Settings {
   // ---- 首次询问型（无默认值）----
   /** Space 切换：close = 关闭本窗口内旧 Space 的标签，切回时恢复并激活目标 Space 的标签；keep = 只切换侧边栏视图，不关闭、不激活标签 */
   spaceSwitchMode?: 'close' | 'keep';
   /** 链接新开的标签：temp = 进临时区（留下时归入来源分组）；opener = 直接进来源分组 */
   linkOpenTarget?: 'temp' | 'opener';
-  /** 打开已存在的网址：prompt = 提示；jump = 跳到已有；keep = 保留两个 */
+  /** 打开已存在的网址：prompt = 提示；jump = 合并相同网址的条目并跳到已有；keep = 全部保留 */
   duplicateAction?: 'prompt' | 'jump' | 'keep';
   /** 浏览器重新打开时：restore = 恢复上次还开着的条目；none = 只对应 Chrome 自己恢复的标签 */
   startupRestore?: 'restore' | 'none';
 
   // ---- 普通设置（有默认值）----
+  /** 重复网址的检查范围；同时作用于重复检测、跳到已有时的合并和手动「合并重复条目」 */
+  duplicateScope: DuplicateScope;
   /** 在插件外关闭（Ctrl+W、原生 ×、网页自关、关窗口） */
   externalCloseGrouped: 'close' | 'remove';
   externalCloseTemp: 'close' | 'remove';
@@ -71,6 +76,7 @@ export type ThemeId = (typeof THEME_IDS)[number];
 export type FirstAskKey = 'spaceSwitchMode' | 'linkOpenTarget' | 'duplicateAction' | 'startupRestore';
 
 export const DEFAULT_SETTINGS: Settings = {
+  duplicateScope: 'space',
   externalCloseGrouped: 'close',
   externalCloseTemp: 'remove',
   crossWindowClick: 'move',
@@ -114,6 +120,7 @@ export function normalizeSettings(raw: unknown): Settings {
   if (!['system', 'light', 'dark'].includes(s.colorMode)) s.colorMode = DEFAULT_SETTINGS.colorMode;
   if (!['auto', 'zh', 'en'].includes(s.language)) s.language = DEFAULT_SETTINGS.language;
   if (!['scroll', 'fixed'].includes(s.spaceBarLayout)) s.spaceBarLayout = DEFAULT_SETTINGS.spaceBarLayout;
+  if (!['space', 'all'].includes(s.duplicateScope)) s.duplicateScope = DEFAULT_SETTINGS.duplicateScope;
   const max = Math.round(Number(s.spaceBarFixedMax));
   s.spaceBarFixedMax = Number.isFinite(max) ? Math.min(9, Math.max(1, max)) : DEFAULT_SETTINGS.spaceBarFixedMax;
   for (const k of ['spaceSort', 'groupSort', 'entrySort'] as const) {

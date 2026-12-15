@@ -12,7 +12,7 @@ import { spring } from '../motion/springs';
  * 用 Promise 返回结果，取消时返回 null / false。
  */
 type Field = { key: string; label: string; initial?: string; placeholder?: string; maxLength?: number };
-type Choice = { value: string; label: string; desc: string };
+type Choice = { value: string; label: string; desc: string; tip?: string };
 
 type Req =
   | { kind: 'choice'; title: string; note?: string; options: Choice[]; resolve: (v: string | null) => void }
@@ -79,6 +79,7 @@ export function DialogHost({ children }: { children: ReactNode }) {
                   transition={{ ...spring.soft, delay: 0.04 + i * 0.045 }}
                   whileTap={{ scale: 0.985 }}
                   className="group rounded-xl border bg-card p-3 text-left transition-colors outline-none hover:border-primary/60 hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50"
+                  data-tip={o.tip}
                   onClick={() => close(o.value)}
                 >
                   <div className="text-[13px] font-medium group-hover:text-accent-foreground">{o.label}</div>

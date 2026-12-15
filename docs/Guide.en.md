@@ -167,8 +167,16 @@ If you do not want to configure it on the first restart, just dismiss the prompt
 
 ## 8. Duplicate URLs
 
-When opening a URL that already exists, the first time shows a prompt below the list: **Go to existing** (closes the new tab and switches to the existing entry) or **Keep both** (both entries stay). After you choose, tabspace asks whether to handle duplicate URLs this way from now on: **Set as default** saves that choice as the setting, while **Ask every time** saves **Ask**, so future duplicates only show the bottom prompt. Change it later in Settings → Tab behavior → When opening a URL that already exists: **Ask** / **Go to existing** / **Keep both**.
-≡ menu → Merge duplicate entries cleans duplicates in the current Space at once (undoable).
+By default, duplicate URLs are compared only within the **current Space**. To check across Spaces, change Settings → Tab behavior → Duplicate URL scope to All Spaces. Duplicate detection, merging when using Go to existing, and Merge duplicate entries from the ≡ menu all use this scope.
+
+When opening a URL that already exists:
+
+- The first time, a prompt appears below the list with **Go to existing** or **Keep both**; hover the buttons for details. After you choose, tabspace asks whether to handle duplicates this way from now on: **Set as default** saves that choice, while **Ask every time** saves **Ask** so future duplicates only show the bottom prompt.
+- **Go to existing**: merges all entries with the same URL in the chosen scope into one — including earlier duplicates — closes the new tab and the other duplicate tabs, and jumps to the kept entry. With All Spaces, this may remove entries in other Spaces and close their tabs.
+- **Keep both**: does not merge; keeps the new entry and all existing duplicates (including multiple earlier duplicates).
+- Change it in Settings → Tab behavior → When opening a URL that already exists: **Ask** / **Go to existing** / **Keep both**. Hovering the dropdown options shows explanations too.
+
+≡ menu → Merge duplicate entries cleans duplicates using the same scope (undoable).
 
 ## 9. Settings, first asks, import / export
 

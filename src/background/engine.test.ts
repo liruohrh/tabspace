@@ -380,6 +380,85 @@ describe('重复检测', () => {
     expect(await h.db.asks.where('type').equals('duplicate').count()).toBe(0);
   });
 
+  it('jump 模式：跳到已有会合并范围内所有重复条目', async () => {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'https://a.com', { active: true });
+    const h = await installed({ chrome: fake, settings: { duplicateAction: 'keep' } });
+    await h.cmd(() => h.engine.boot('install'));
+    await h.fake.userOpen(1, 'https://a.com/#x', 2);
+    await h.fake.userOpen(1, 'https://a.com/#y', 3);
+    await h.settle();
+    expect((await h.entries()).filter((e) => e.url.startsWith('https://a.com'))).toHaveLength(3);
+    h.setSettings({ duplicateAction: 'jump' });
+    await h.fake.userOpen(1, 'https://a.com/#z', 4);
+    await h.settle();
+    expect((await h.entries()).filter((e) => e.url.startsWith('https://a.com'))).toHaveLength(1);
+    expect(await h.db.asks.where('type').equals('duplicate').count()).toBe(0);
+  });
+
+  it('提示里的「跳到已有」也会合并所有已有重复', async () => {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'https://a.com', { active: true });
+    const h = await installed({ chrome: fake, settings: { duplicateAction: 'keep', duplicateScope: 'space' } });
+    await h.cmd(() => h.engine.boot('install'));
+    await h.fake.userOpen(1, 'https://a.com/#x', 2);
+    await h.fake.userOpen(1, 'https://a.com/#y', 3);
+    await h.settle();
+    h.setSettings({ duplicateAction: 'prompt' });
+    await h.fake.userOpen(1, 'https://a.com/#z', 4);
+    await h.settle();
+    const ask = (await h.db.asks.where('type').equals('duplicate').toArray())[0];
+    expect(ask).toBeTruthy();
+    await h.cmd(() => h.engine.resolveDuplicateAsk(ask.id, 'jump', 1));
+    expect((await h.entries()).filter((e) => e.url.startsWith('https://a.com'))).toHaveLength(1);
+    expect(await h.db.asks.where('type').equals('duplicate').count()).toBe(0);
+  });
+
+  it('duplicateScope=space 只比较当前 Space，all 才比较所有 Space', async () => {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'https://a.com', { active: true });
+    const h = await installed({ chrome: fake, settings: { duplicateAction: 'keep', duplicateScope: 'space' } });
+    await h.cmd(() => h.engine.boot('install'));
+    await h.fake.userOpen(1, 'https://a.com/#x', 2);
+    await h.settle();
+    const other = await h.cmd(() => h.engine.createSpace('其他', '📁'));
+    const moveAway = async () => {
+      const ids = (await h.entries()).filter((e) => e.url.startsWith('https://a.com')).map((e) => e.id);
+      await h.cmd(() => h.engine.moveEntriesToSpace(ids, other));
+    };
+    await moveAway();
+    // 当前 Space 没有 a.com：scope=space 不生成询问
+    await h.fake.userOpen(1, 'https://a.com', 3);
+    await h.settle();
+    expect(await h.db.asks.where('type').equals('duplicate').count()).toBe(0);
+    await moveAway();
+    // 改成所有 Space 后，当前 Space 新开的 a.com 会和另一个 Space 的条目算重复
+    h.setSettings({ duplicateAction: 'prompt', duplicateScope: 'all' });
+    await h.fake.userOpen(1, 'https://a.com/#y', 4);
+    await h.settle();
+    expect(await h.db.asks.where('type').equals('duplicate').count()).toBe(1);
+  });
+
+  it('合并重复条目按 duplicateScope 决定是否跨 Space', async () => {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'https://a.com', { active: true });
+    const h = await installed({ chrome: fake, settings: { duplicateAction: 'keep', duplicateScope: 'space' } });
+    await h.cmd(() => h.engine.boot('install'));
+    await h.fake.userOpen(1, 'https://a.com/#x', 2);
+    await h.settle();
+    const other = await h.cmd(() => h.engine.createSpace('其他', '📁'));
+    const all = (await h.entries()).filter((e) => e.url.startsWith('https://a.com'));
+    const defaultSpaceId = all[0].spaceId;
+    await h.cmd(() => h.engine.moveEntriesToSpace([all[1].id], other));
+    // 当前 Space 只有一条，all 范围里还有另一 Space 的一条：不该动别 Space
+    const removedSpace = await h.cmd(() => h.engine.mergeDuplicates(defaultSpaceId));
+    expect(removedSpace).toHaveLength(0);
+    expect((await h.entries()).filter((e) => e.url.startsWith('https://a.com'))).toHaveLength(2);
+    h.setSettings({ duplicateScope: 'all' });
+    const removedAll = await h.cmd(() => h.engine.mergeDuplicates(defaultSpaceId));
+    expect(removedAll).toHaveLength(1);
+    expect((await h.entries()).filter((e) => e.url.startsWith('https://a.com'))).toHaveLength(1);
+  });
   it('未设置时生成询问', async () => {
     const fake = new FakeChrome();
     fake.seedTab(1, 'https://a.com', { active: true });

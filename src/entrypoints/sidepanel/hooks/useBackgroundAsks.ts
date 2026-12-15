@@ -69,8 +69,10 @@ export function useBackgroundAsks(asks: Ask[], settings: Settings | null, window
         title: t.dupRememberTitle,
         yes: t.dupRememberDefault,
         yesDesc: action === 'jump' ? t.dupRememberJumpDesc : t.dupRememberKeepDesc,
+        yesTip: t.dupRememberYesTip,
         no: t.dupRememberPrompt,
         noDesc: t.dupRememberPromptDesc,
+        noTip: t.dupRememberNoTip,
         note: t.dupRememberNote,
       });
     } finally {

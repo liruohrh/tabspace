@@ -18,8 +18,18 @@ export function SettingRow({ label, hint, children, className }: { label: ReactN
 
 const UNSET = '__unset__';
 
-/** 下拉选择。值为空字符串的选项表示“未设置”（首次询问型设置） */
-export function ChoiceSelect<T extends string>({ value, options, onChange, className }: { value: T | undefined; options: [T | '', string][]; onChange(v: T | undefined): void; className?: string }) {
+/** 下拉选择。值为空字符串的选项表示“未设置”（首次询问型设置）；第三个元素是可选的悬停说明 */
+export function ChoiceSelect<T extends string>({
+  value,
+  options,
+  onChange,
+  className,
+}: {
+  value: T | undefined;
+  options: [T | '', string, string?][];
+  onChange(v: T | undefined): void;
+  className?: string;
+}) {
   return (
     <Select value={value ?? UNSET} onValueChange={(v) => onChange(v === UNSET ? undefined : (v as T))}>
       <SelectTrigger size="sm" className={cn('min-w-36 text-[13px]', className)}>
@@ -27,8 +37,8 @@ export function ChoiceSelect<T extends string>({ value, options, onChange, class
       </SelectTrigger>
       <SelectContent position="popper" align="end">
         <SelectGroup>
-          {options.map(([v, l]) => (
-            <SelectItem key={v || UNSET} value={v || UNSET} className="text-[13px]">
+          {options.map(([v, l, tip]) => (
+            <SelectItem key={v || UNSET} value={v || UNSET} className="text-[13px]" data-tip={tip}>
               {l}
             </SelectItem>
           ))}

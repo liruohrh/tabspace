@@ -1529,6 +1529,7 @@ try {
 
   section('3. 首次重复网址：先执行动作，再问要不要设为默认');
   {
+    await setSettings({ duplicateScope: 'space' });
     await unsetSetting('duplicateAction');
     await sleep(400);
     const [first] = Object.values(await openTabs(['/dup-first']));
@@ -1539,13 +1540,14 @@ try {
 
     const dupTab = await createDupTab('second');
     await dupBar.waitFor({ state: 'visible', timeout: 8000 });
+    const jumpBtn = dupBar.getByRole('button', { name: '跳到已有', exact: true });
     check(
-      (await dupBar.getByRole('button', { name: '跳到已有', exact: true }).isVisible()) &&
-        (await dupBar.getByRole('button', { name: '保留两个', exact: true }).isVisible()),
+      (await jumpBtn.isVisible()) && (await dupBar.getByRole('button', { name: '保留两个', exact: true }).isVisible()),
       '未设置时直接显示「跳到已有 / 保留两个」',
     );
+    check(((await jumpBtn.getAttribute('data-tip')) ?? '').includes('当前 Space'), '「跳到已有」的 tip 说明合并范围');
     check((await dialog().count()) === 0, '未设置时不再先弹首次询问对话框');
-    await dupBar.getByRole('button', { name: '跳到已有', exact: true }).click();
+    await jumpBtn.click();
     const remember = dialog();
     await remember.waitFor({ state: 'visible', timeout: 4000 });
     const rememberText = (await remember.innerText()).replace(/\s+/g, ' ');
@@ -1553,6 +1555,7 @@ try {
       rememberText.includes('以后遇到重复的网址都这样处理？') && rememberText.includes('设为默认') && rememberText.includes('每次都提示'),
       '动作执行后询问是否设为默认',
     );
+    check(!!(await remember.getByRole('button', { name: /设为默认/ }).getAttribute('data-tip')), '设为默认选项有 tip');
     await remember.getByRole('button', { name: /每次都提示/ }).click();
     await remember.waitFor({ state: 'hidden', timeout: 4000 });
     await sleep(500);
@@ -1598,8 +1601,19 @@ try {
     void dupTab3;
     void dupTab4;
 
+    // 已经积累多条重复时再开一个：跳到已有要把范围内的重复一起合并成 1 条
     await setSettings({ duplicateAction: 'prompt' });
     await sleep(400);
+    await createDupTab('sixth');
+    await dupBar.waitFor({ state: 'visible', timeout: 8000 });
+    await dupBar.getByRole('button', { name: '跳到已有', exact: true }).click();
+    await waitFor(async () => (await entriesData()).filter((e) => e.url.startsWith(`${base}/dup-first`)).length === 1, {
+      label: '跳到已有合并所有重复',
+      timeout: 6000,
+    });
+    check(true, '跳到已有会合并范围内所有已有重复：只剩 1 条');
+    check((await dialog().count()) === 0, '已为提示时跳到已有不再追问默认');
+    check((await idbAll('asks')).filter((a) => a.type === 'duplicate').length === 0, '合并后没有残留重复 ask');
   }
 
   // ======================================================================
@@ -2306,6 +2320,15 @@ try {
       ['提示', '跳到已有', '保留两个'].every((label) => dupOpts.includes(label)),
       '重复网址设置的三个选项和底部提示按钮文案一致',
     );
+    const jumpOpt = opt.getByRole('option', { name: '跳到已有', exact: true });
+    check(((await jumpOpt.getAttribute('data-tip')) ?? '').includes('合并'), '下拉选项带悬停说明 tip');
+    await opt.keyboard.press('Escape');
+    await sleep(250);
+    const scopeRow = tabsCard.locator('div.items-start').filter({ hasText: '重复网址的检查范围' }).first();
+    check(await scopeRow.isVisible(), '设置页有「重复网址的检查范围」');
+    await scopeRow.getByRole('combobox').click();
+    const scopeOpts = await opt.getByRole('option').allInnerTexts();
+    check(['当前 Space', '所有 Space'].every((label) => scopeOpts.includes(label)), '重复网址范围可选当前 Space / 所有 Space');
     await opt.keyboard.press('Escape');
     await sleep(250);
     const shown = (await startupRow.getByRole('combobox').innerText()).trim();

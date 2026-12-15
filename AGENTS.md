@@ -11,6 +11,7 @@ Chrome MV3 侧边栏插件，接管标签管理：条目是真身，Chrome 标�
 - 提交前跑 `pnpm run check`（类型检查 + 单元测试）。改到界面、后台事件流或调试桥时，还要跑 `pnpm e2e`。
 - 回复用简体中文；命令、报错原文、代码标识符保持原样。
 - 有分歧的行为不写死，做成设置项。其中「首次询问型」设置没有默认值（`undefined`），第一次遇到时在侧边栏询问；设置可以导入导出，已经有值就不再询问。见 `src/core/settings.ts`。「动作本身就是选项」的首次询问（目前是 `duplicateAction`）不弹首次询问弹窗：第一次直接显示动作界面（重复网址的「跳到已有 / 保留两个」），用户点完再用 `rememberFirstAsk` 问要不要设为默认；不设为默认就保存成「提示」，以后一直提示。选项文案必须和实际按钮一致（提示 / 跳到已有 / 保留两个），解释放小字说明里，不要改选项名。以后同类设置照这个做。
+- 重复网址的检查范围 `duplicateScope` 是普通设置（默认 `'space'` 只比较当前 Space，`'all'` 比较所有 Space）。重复检测、跳到已有时的合并和手动「合并重复条目」都按它处理；`jump` 会把范围内所有相同 `urlKey` 的条目（含历史重复）合并成一个，保留优先级和 `mergeDuplicates` 一致（已打开 > 非临时分组 > 最近使用），并关闭其余重复标签（先打开保留的条目再关，避免关掉窗口里最后一个标签）。`findDuplicate` 用 `where('url').startsWith(urlKey)` 缩小候选再过滤。设置页下拉选项的第三项会作为悬停提示（`ChoiceSelect`），首次询问的选项描述也作为 tip；改重复网址行为时同步更新设置说明、帮助文档和按钮 tip。
 - 界面文案放在 `src/i18n/zh.ts` 和 `src/i18n/en.ts`，两套结构由 `zh.ts` 的 `Dictionary` 类型约束（漏 key 会编译失败）。界面组件用 `@/i18n` 的 `t`（按当前语言取值的 Proxy）和 `useLanguage()`，非 React 代码（引擎、后台、内容脚本、core）用 `@/i18n/runtime` 的 `t`；新增文案两套都要加。语言设置 `settings.language` 默认 `'auto'`（按 `navigator.languages` / `chrome.i18n.getUILanguage()` 判断中文或英文，其余回退英文），可在设置页 →「外观」→「界面语言」固定；切换时 `useLanguage` / `useSettings` 触发界面重渲染。页面标题、`<html lang>`、帮助文档（`docs/使用指南.md` / `docs/Guide.en.md`）和网页浮层都要跟着语言走；`_locales` 里是 manifest 的 Chrome 界面文案。
 - 做事的经验、踩过的坑写进本文件或 README，不要只记在 agent 自己的记忆里。
 

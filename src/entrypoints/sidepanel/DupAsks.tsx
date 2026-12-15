@@ -7,7 +7,7 @@ import type { Ask } from '@/core/model';
 import { t } from '@/i18n';
 
 /** 打开了已存在的网址：在底部逐条提示，选择跳到已有条目或保留两个 */
-export function DupAsks({ asks, onResolve }: { asks: Ask[]; onResolve(ask: Ask, action: 'jump' | 'keep'): void }) {
+export function DupAsks({ asks, onResolve, allSpaces }: { asks: Ask[]; onResolve(ask: Ask, action: 'jump' | 'keep'): void; allSpaces: boolean }) {
   return (
     <div className="pointer-events-none absolute inset-x-2 bottom-3 z-40 flex flex-col gap-2">
       <AnimatePresence initial={false}>
@@ -23,10 +23,10 @@ export function DupAsks({ asks, onResolve }: { asks: Ask[]; onResolve(ask: Ask, 
           >
             <Copy size={14} className="shrink-0 text-warning" />
             <span className="min-w-0 flex-1">{t.dupExists}</span>
-            <Button size="xs" onClick={() => onResolve(a, 'jump')}>
+            <Button size="xs" data-tip={t.dupJumpTip(allSpaces)} onClick={() => onResolve(a, 'jump')}>
               {t.dupJump}
             </Button>
-            <Button size="xs" variant="ghost" onClick={() => onResolve(a, 'keep')}>
+            <Button size="xs" variant="ghost" data-tip={t.dupKeepTip} onClick={() => onResolve(a, 'keep')}>
               {t.dupKeep}
             </Button>
             {/* 关掉这条提示 = 保留两个：引擎会删除询问，两个条目都留着 */}

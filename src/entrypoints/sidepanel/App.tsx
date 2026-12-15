@@ -431,7 +431,7 @@ export function App() {
         </motion.div>
       </div>
 
-      {dupAsks.length > 0 && <DupAsks asks={dupAsks} onResolve={resolveDuplicate} />}
+      {dupAsks.length > 0 && <DupAsks asks={dupAsks} onResolve={resolveDuplicate} allSpaces={settings.duplicateScope === 'all'} />}
       {menu.element}
       {movePicker && (
         <MovePicker

@@ -28,9 +28,11 @@ export interface RememberCopy {
   /** 选“是”的选项文案与说明（这是选中的动作） */
   yes: string;
   yesDesc: string;
+  yesTip?: string;
   /** 选“否”的选项文案与说明（通常是「每次都提示」，保存 fallback） */
   no: string;
   noDesc: string;
+  noTip?: string;
 }
 
 /**
@@ -50,8 +52,8 @@ export async function rememberFirstAsk<K extends FirstAskKey>(
   const v = await dialogs.choose(
     copy.title,
     [
-      { value: 'yes', label: copy.yes, desc: copy.yesDesc },
-      { value: 'no', label: copy.no, desc: copy.noDesc },
+      { value: 'yes', label: copy.yes, desc: copy.yesDesc, tip: copy.yesTip },
+      { value: 'no', label: copy.no, desc: copy.noDesc, tip: copy.noTip },
     ],
     copy.note,
   );

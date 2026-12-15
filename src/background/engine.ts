@@ -17,7 +17,7 @@ import {
 } from '../core/order';
 import { type ReclaimExplain, type ReclaimInput, canDiscard, explainReclaim, externalCloseAction, isTrivialUrl, keepTargetGroup, urlKey } from '../core/policy';
 import { type Candidate, inferWindowSpace, matchTabs } from '../core/reconcile';
-import type { Settings } from '../core/settings';
+import type { DuplicateScope, Settings } from '../core/settings';
 import type { UndoPatch } from '../core/undo';
 import { t } from '../i18n/runtime';
 
@@ -1938,20 +1938,36 @@ export class Engine {
 
   // ---- 重复检测 ----
 
-  private async findDuplicate(entry: Entry): Promise<Entry | undefined> {
+  /** 同一网址（忽略 #hash）的候选条目；scope 决定只比较当前 Space 还是所有 Space */
+  private async duplicateCandidates(entry: Entry, scope: DuplicateScope): Promise<Entry[]> {
     const key = urlKey(entry.url);
-    if (!key) return;
-    const same = (await this.db.entries.where('url').equals(entry.url).toArray()).filter((e) => e.id !== entry.id);
-    const loose = same.length
-      ? same
-      : await this.db.entries.filter((e) => e.id !== entry.id && urlKey(e.url) === key).toArray();
-    return loose.sort((a, b) => Number(isOpen(b)) - Number(isOpen(a)) || b.lastActiveAt - a.lastActiveAt)[0];
+    if (!key) return [];
+    const rows = await this.db.entries.where('url').startsWith(key).toArray();
+    return rows.filter((e) => e.id !== entry.id && urlKey(e.url) === key && (scope === 'all' || e.spaceId === entry.spaceId));
+  }
+
+  /** 重复条目保留优先级：已打开 > 非临时分组 > 最近使用（和手动「合并重复条目」一致） */
+  private async sortDuplicates(entries: Entry[]): Promise<Entry[]> {
+    if (entries.length < 2) return entries;
+    const groups = new Map(
+      (await this.db.groups.bulkGet([...new Set(entries.map((e) => e.groupId))])).filter((g): g is Group => !!g).map((g) => [g.id, g]),
+    );
+    return [...entries].sort(
+      (a, b) =>
+        Number(isOpen(b)) - Number(isOpen(a)) ||
+        Number(groups.get(b.groupId)?.kind !== 'temp') - Number(groups.get(a.groupId)?.kind !== 'temp') ||
+        b.lastActiveAt - a.lastActiveAt,
+    );
+  }
+
+  private async findDuplicate(entry: Entry, scope: DuplicateScope): Promise<Entry | undefined> {
+    return (await this.sortDuplicates(await this.duplicateCandidates(entry, scope)))[0];
   }
 
   private async checkDuplicate(entry: Entry, tab: Tab) {
-    const dup = await this.findDuplicate(entry);
-    if (!dup) return;
     const s = await this.getSettings();
+    const dup = await this.findDuplicate(entry, s.duplicateScope);
+    if (!dup) return;
     await this.log('info', 'event', t.engineLogs.duplicate(label(entry), s.duplicateAction ?? 'prompt'));
     if (s.duplicateAction === 'jump') {
       await this.jumpToExisting(entry, dup, tab.windowId);
@@ -1961,14 +1977,22 @@ export class Engine {
     }
   }
 
-  private async jumpToExisting(fresh: Entry, existing: Entry, windowId: number) {
-    const tabId = fresh.tabId;
-    await this.removeEntryRows([fresh], 'duplicate');
-    await this.openEntry(existing.id, windowId);
-    if (tabId !== NO_TAB) await this.closeTabs([tabId]);
+  /**
+   * 跳到已有：把范围内所有相同网址的条目都合并到保留的那个（包括以前就存在的重复），
+   * 关掉新标签和其他重复条目的标签，再打开保留的条目。
+   */
+  private async jumpToExisting(fresh: Entry, preferred: Entry | undefined, windowId: number) {
+    const s = await this.getSettings();
+    const sorted = await this.sortDuplicates(await this.duplicateCandidates(fresh, s.duplicateScope));
+    const keep = sorted.find((e) => e.id === preferred?.id) ?? sorted[0];
+    if (!keep) return;
+    const removeIds = [fresh.id, ...sorted.filter((e) => e.id !== keep.id).map((e) => e.id)];
+    // 先打开保留的条目再关重复标签，避免新标签是窗口里最后一个时把窗口关掉
+    await this.openEntry(keep.id, windowId);
+    await this.removeEntries(removeIds, 'duplicate');
   }
 
-  /** 处理一条重复提示：jump = 关掉新标签并跳到已有条目；keep = 保留两个 */
+  /** 处理一条重复提示：jump = 合并范围内相同网址的条目并跳到保留的那个；keep = 全部保留 */
   async resolveDuplicateAsk(askId: string, action: 'jump' | 'keep', windowId: number) {
     const a = await this.db.asks.get(askId);
     if (!a || a.type !== 'duplicate') return;
@@ -1976,12 +2000,14 @@ export class Engine {
     if (action === 'keep') return;
     const fresh = await this.db.entries.get(a.entryId);
     const existing = await this.db.entries.get(a.existingEntryId);
-    if (fresh && existing) await this.jumpToExisting(fresh, existing, isOpen(fresh) ? fresh.windowId : windowId);
+    if (fresh) await this.jumpToExisting(fresh, existing, isOpen(fresh) ? fresh.windowId : windowId);
   }
 
-  /** 合并重复：同一网址的条目只保留一个（优先已打开、分组内、最近使用），其余移除 */
+  /** 合并重复：同一网址的条目只保留一个（优先已打开、非临时分组、最近使用），范围跟随 duplicateScope */
   async mergeDuplicates(spaceId?: string) {
-    const all = spaceId ? await this.db.entries.where('spaceId').equals(spaceId).toArray() : await this.db.entries.toArray();
+    const { duplicateScope } = await this.getSettings();
+    const targetSpaceId = duplicateScope === 'all' ? undefined : spaceId;
+    const all = targetSpaceId ? await this.db.entries.where('spaceId').equals(targetSpaceId).toArray() : await this.db.entries.toArray();
     const groups = new Map((await this.db.groups.toArray()).map((g) => [g.id, g]));
     const byKey = new Map<string, Entry[]>();
     for (const e of all) {

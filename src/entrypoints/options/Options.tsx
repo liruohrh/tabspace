@@ -158,7 +158,11 @@ export function Options() {
     ['recent', t.options.sortRecent],
   ];
   const askOpts = (k: FirstAskKey) =>
-    [['', t.options.askUnset], ...Object.entries(t.firstAsk[k]).filter(([v]) => v !== 'title').map(([v, l]) => [v, (l as string[])[0]])] as [string, string][];
+    [['', t.options.askUnset], ...Object.entries(t.firstAsk[k]).filter(([v]) => v !== 'title').map(([v, l]) => [v, (l as string[])[0], (l as string[])[1]])] as [
+      string,
+      string,
+      string?,
+    ][];
 
   const stamp = new Date().toISOString().slice(0, 10);
   const exportWhat = async (what: 'settings' | 'data' | 'all') => {
@@ -400,17 +404,43 @@ export function Options() {
             <SettingRow label={t.options.syncTabOrderLabel} hint={t.options.syncTabOrderHint}>
               <Switch checked={s.syncTabOrder} onCheckedChange={(v) => set({ syncTabOrder: v })} />
             </SettingRow>
+            <SettingRow label={t.options.duplicateScopeLabel} hint={t.options.duplicateScopeHint}>
+              <ChoiceSelect
+                value={s.duplicateScope}
+                options={[
+                  ['space', t.options.duplicateScopeSpace, t.options.duplicateScopeSpaceTip],
+                  ['all', t.options.duplicateScopeAll, t.options.duplicateScopeAllTip],
+                ]}
+                onChange={(v) => set({ duplicateScope: v ?? 'space' })}
+              />
+            </SettingRow>
             <SettingRow label={t.options.duplicateLabel} hint={t.options.duplicateHint}>
-              <ChoiceSelect value={s.duplicateAction} options={askOpts('duplicateAction') as [Settings['duplicateAction'] & string, string][]} onChange={(v) => set({ duplicateAction: v })} />
+              <ChoiceSelect
+                value={s.duplicateAction}
+                options={askOpts('duplicateAction') as [Settings['duplicateAction'] & string, string, string?][]}
+                onChange={(v) => set({ duplicateAction: v })}
+              />
             </SettingRow>
             <SettingRow label={t.options.linkOpenLabel}>
-              <ChoiceSelect value={s.linkOpenTarget} options={askOpts('linkOpenTarget') as [Settings['linkOpenTarget'] & string, string][]} onChange={(v) => set({ linkOpenTarget: v })} />
+              <ChoiceSelect
+                value={s.linkOpenTarget}
+                options={askOpts('linkOpenTarget') as [Settings['linkOpenTarget'] & string, string, string?][]}
+                onChange={(v) => set({ linkOpenTarget: v })}
+              />
             </SettingRow>
             <SettingRow label={t.options.spaceSwitchLabel} hint={t.options.spaceSwitchHint}>
-              <ChoiceSelect value={s.spaceSwitchMode} options={askOpts('spaceSwitchMode') as [Settings['spaceSwitchMode'] & string, string][]} onChange={(v) => set({ spaceSwitchMode: v })} />
+              <ChoiceSelect
+                value={s.spaceSwitchMode}
+                options={askOpts('spaceSwitchMode') as [Settings['spaceSwitchMode'] & string, string, string?][]}
+                onChange={(v) => set({ spaceSwitchMode: v })}
+              />
             </SettingRow>
             <SettingRow label={t.startupRestoreSetting} hint={t.startupRestoreSettingHint}>
-              <ChoiceSelect value={s.startupRestore} options={askOpts('startupRestore') as [Settings['startupRestore'] & string, string][]} onChange={(v) => set({ startupRestore: v })} />
+              <ChoiceSelect
+                value={s.startupRestore}
+                options={askOpts('startupRestore') as [Settings['startupRestore'] & string, string, string?][]}
+                onChange={(v) => set({ startupRestore: v })}
+              />
             </SettingRow>
           </Section>
 

@@ -42,6 +42,11 @@ describe('settings', () => {
     expect(s.spaceSwitchMode).toBe('close');
     expect(s.autoClose).toEqual({ enabled: true, hours: 3 });
   });
+  it('重复网址检查范围默认当前 Space，未知值回到默认', () => {
+    expect(normalizeSettings({}).duplicateScope).toBe('space');
+    expect(normalizeSettings({ duplicateScope: 'all' }).duplicateScope).toBe('all');
+    expect(normalizeSettings({ duplicateScope: 'nope' }).duplicateScope).toBe('space');
+  });
   it('主题：默认靛蓝 + 跟随系统，未知值回到默认', () => {
     expect(normalizeSettings({})).toMatchObject({ theme: 'indigo', colorMode: 'system' });
     expect(normalizeSettings({ theme: 'aurora', colorMode: 'dark' })).toMatchObject({ theme: 'aurora', colorMode: 'dark' });

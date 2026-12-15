@@ -192,13 +192,18 @@ export const en: Dictionary = {
   dupExists: 'An entry with the same URL already exists',
   dupJump: 'Go to existing',
   dupKeep: 'Keep both',
+  dupJumpTip: (all: boolean): string =>
+    all ? 'Merge entries with the same URL across all Spaces into one and jump to it' : 'Merge entries with the same URL in the current Space into one and jump to it',
+  dupKeepTip: 'Do not merge; keep the new entry and all existing duplicates',
   dupRememberTitle: 'Handle duplicate URLs this way from now on?',
   dupRememberDefault: 'Set as default',
-  dupRememberJumpDesc: 'Automatically go to the existing entry from now on, without asking.',
-  dupRememberKeepDesc: 'Automatically keep both entries from now on, without asking.',
+  dupRememberYesTip: 'Make this the default from now on; you can change it in Settings',
+  dupRememberJumpDesc: 'Automatically merge entries with the same URL in the chosen scope into one and jump to it, without asking.',
+  dupRememberKeepDesc: 'Automatically keep all entries without merging, without asking.',
   dupRememberPrompt: 'Ask every time',
   dupRememberPromptDesc: 'Show the bottom prompt every time and let you choose Go to existing or Keep both.',
-  dupRememberNote: 'You can change this later in Settings → Tab behavior.',
+  dupRememberNoTip: 'Show only the bottom prompt every time; do not ask to set a default again',
+  dupRememberNote: 'You can change this and the scope later in Settings → Tab behavior.',
   reasons: {
     user: 'Removed manually',
     external: 'Closed outside the extension',
@@ -229,8 +234,8 @@ export const en: Dictionary = {
     duplicateAction: {
       title: 'What should happen when opening a URL that already exists?',
       prompt: ['Ask', 'Show a prompt below the list in the side panel; you choose Go to existing or Keep both.'],
-      jump: ['Go to existing', 'Automatically close the new tab and switch to the existing entry.'],
-      keep: ['Keep both', 'Keep both entries and do not prompt.'],
+      jump: ['Go to existing', 'Merge entries with the same URL in the chosen scope into one and jump to it; choose current Space or all Spaces in Settings.'],
+      keep: ['Keep both', 'Do not merge; keep the new entry and all existing duplicates.'],
     },
     startupRestore: {
       title: 'When reopening the browser, restore the tabs that were open last time?',
@@ -339,8 +344,14 @@ export const en: Dictionary = {
     spaceSwitchHint:
       'Close: only the current Space keeps its tabs; switching back restores its tabs and activates the target Space tab. Keep: only the side panel view changes; the current tab stays put.',
     linkOpenLabel: 'New tab opened from a link in a group page',
+    duplicateScopeLabel: 'Duplicate URL scope',
+    duplicateScopeHint: 'Duplicate detection, merging when jumping to an existing entry, and Merge duplicate entries all use this scope. The default compares only the current Space, leaving identical URLs in other Spaces alone.',
+    duplicateScopeSpace: 'Current Space',
+    duplicateScopeSpaceTip: 'Compare only entries in the current Space; identical URLs in other Spaces are left alone',
+    duplicateScopeAll: 'All Spaces',
+    duplicateScopeAllTip: 'Compare entries in all Spaces; merging may remove entries in other Spaces and close their tabs',
     duplicateLabel: 'When opening a URL that already exists',
-    duplicateHint: 'Ask: show a bottom prompt with Go to existing / Keep both; Go to existing: close the new tab and switch to the existing entry; Keep both: keep both entries.',
+    duplicateHint: 'Ask: show a bottom prompt with Go to existing / Keep both. Go to existing: merge all entries with the same URL in the chosen scope into one and jump to it. Keep both: do not merge; keep the new entry and all existing duplicates.',
     uiModeLabel: 'Where the interface lives',
     uiModeHint:
       'Side panel: docked to the window side; Chrome sets the minimum width. Pinned tab: pinned to the left edge of every window’s tab strip like OneTab, taking no page width; switch to it with the toolbar icon or Alt+T.',
