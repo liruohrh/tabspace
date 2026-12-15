@@ -8,7 +8,7 @@ import { ensureFirstAsk, rememberFirstAsk } from '../firstAsk';
 import { TAB_MODE } from './useWindowContext';
 
 /**
- * 后台发起的询问（db.asks）：浏览器重启后是否恢复标签、链接新开的标签放哪、重复网址怎么办。
+ * 后台发起的询问（db.asks）：浏览器重启后是否恢复标签、重复网址怎么办。
  * 首次询问型设置还没有值时先弹窗；用户取消过的询问不再反复弹出。
  * 重复网址不用首次询问弹窗：没有值或为「提示」时直接显示底部的「跳到已有 / 保留两个」，
  * 点完再问要不要把这次选择设为默认（见 rememberFirstAsk）。
@@ -22,9 +22,8 @@ export function useBackgroundAsks(asks: Ask[], settings: Settings | null, window
     if (!settings || windowId === null || asking.current) return;
     const pending = asks.filter((a) => !dismissed.current.has(a.id));
     const startup = pending.filter((a) => a.type === 'startupRestore');
-    const link = pending.filter((a) => a.type === 'linkOpenTarget');
     const dups = pending.filter((a) => a.type === 'duplicate');
-    if (!startup.length && !link.length && !dups.length) return;
+    if (!startup.length && !dups.length) return;
     void (async () => {
       asking.current = true;
       try {
@@ -39,12 +38,6 @@ export function useBackgroundAsks(asks: Ask[], settings: Settings | null, window
             if (v) await call('resolveStartupRestore', v, windowId, opts);
             else await call('dismissStartupRestore');
           }
-        }
-        if (link.length) {
-          const v = await ensureFirstAsk('linkOpenTarget', settings, dialogs);
-          link.forEach((a) => dismissed.current.add(a.id));
-          // 关闭询问（不保存设置）：保留在临时区，删掉待回答的询问，下次遇到再问
-          await call('resolveLinkOpenAsks', v ?? 'temp');
         }
         // 重复网址：设置已经是自动处理时，把残留的询问直接按设置处理；
         // 未设置或「提示」时保留询问，交给底部的 DupAsks 显示。

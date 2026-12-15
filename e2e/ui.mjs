@@ -52,7 +52,7 @@ try {
 
   check(await panel.getByText('页面 alpha').isVisible(), '列表显示已打开的页面');
 
-  // 后台可能正在弹「首次询问」（链接新开的标签放哪）：对话框是模态的，先关掉再操作列表
+  // 后台可能正在弹「首次询问」（链接新开的标签放哪已移除，这里兜底其他首次询问）：对话框是模态的，先关掉再操作列表
   await sleep(300);
   if (await panel.getByRole('dialog').isVisible()) {
     console.log('  （关掉首次询问：' + (await panel.getByRole('dialog').getByRole('heading').innerText()) + '）');

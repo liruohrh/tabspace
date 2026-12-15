@@ -36,7 +36,7 @@ try {
   // 预先回答首次询问，免得弹窗挡住后面的点击
   await sw.evaluate(async () => {
     const got = await chrome.storage.sync.get('settings');
-    await chrome.storage.sync.set({ settings: { ...(got.settings ?? {}), spaceSwitchMode: 'keep', linkOpenTarget: 'temp', duplicateAction: 'prompt' } });
+    await chrome.storage.sync.set({ settings: { ...(got.settings ?? {}), spaceSwitchMode: 'keep', duplicateAction: 'prompt' } });
   });
   await setMode('pinnedTab');
   await sleep(800);

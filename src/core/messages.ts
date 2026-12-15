@@ -29,7 +29,6 @@ export const COMMANDS = [
   'convertSpaceToGroup',
   'reorderSpace',
   'switchSpace',
-  'resolveLinkOpenAsks',
   'resolveDuplicateAsk',
   'resolveStartupRestore',
   'dismissStartupRestore',

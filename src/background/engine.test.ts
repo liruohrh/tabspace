@@ -152,7 +152,7 @@ describe('关闭 ≠ 移除', () => {
   });
 });
 
-describe('📌留下与链接新开', () => {
+describe('📌留下与新标签落点', () => {
   async function setupWithGroup(settings = {}) {
     const fake = new FakeChrome();
     fake.seedTab(1, 'https://src.com', { active: true, groupId: 3 });
@@ -163,38 +163,28 @@ describe('📌留下与链接新开', () => {
     return { h, src };
   }
 
-  it('未设置时：链接新开进临时区并生成首次询问；选「来源分组」后被移过去', async () => {
+  it('新标签一律进当前 Space 的临时区，不生成链接新开询问', async () => {
     const { h, src } = await setupWithGroup();
     await h.fake.userOpen(1, 'https://child.com', src.tabId);
     await h.settle();
     const child = (await h.entryByUrl('https://child.com'))!;
     expect((await h.db.groups.get(child.groupId))!.kind).toBe('temp');
-    expect(await h.db.asks.where('type').equals('linkOpenTarget').count()).toBe(1);
-    await h.cmd(() => h.engine.resolveLinkOpenAsks('opener'));
-    expect((await h.db.entries.get(child.id))!.groupId).toBe(src.groupId);
+    expect(child.spaceId).toBe(src.spaceId);
+    // 旧版本的「链接新开」询问不会再生效，启动时还会清掉残留的
     expect(await h.db.asks.count()).toBe(0);
   });
 
-  it('temp 模式：留下时归入来源分组；无来源归入默认分组', async () => {
-    const { h, src } = await setupWithGroup({ linkOpenTarget: 'temp' });
+  it('留下临时条目进入默认分组，不再按 opener 推断来源分组', async () => {
+    const { h, src } = await setupWithGroup();
     await h.fake.userOpen(1, 'https://child.com', src.tabId);
     await h.fake.userOpen(1, 'https://lone.com');
     await h.settle();
     const child = (await h.entryByUrl('https://child.com'))!;
     const lone = (await h.entryByUrl('https://lone.com'))!;
     await h.cmd(() => h.engine.keepEntries([child.id, lone.id]));
-    expect((await h.db.entries.get(child.id))!.groupId).toBe(src.groupId);
     const def = await h.groupOf(src.spaceId, 'default');
+    expect((await h.db.entries.get(child.id))!.groupId).toBe(def.id);
     expect((await h.db.entries.get(lone.id))!.groupId).toBe(def.id);
-  });
-
-  it('opener 模式：直接进来源分组，并排在来源条目之后', async () => {
-    const { h, src } = await setupWithGroup({ linkOpenTarget: 'opener' });
-    await h.fake.userOpen(1, 'https://child.com', src.tabId);
-    await h.settle();
-    const child = (await h.entryByUrl('https://child.com'))!;
-    expect(child.groupId).toBe(src.groupId);
-    expect(child.order > src.order).toBe(true);
   });
 });
 
@@ -1721,9 +1711,6 @@ describe('分组并入分组', () => {
     await h.cmd(() => h.engine.moveEntries([t0.id], target, null));
     await h.cmd(() => h.engine.moveEntries([s1.id, s2.id, s3.id], source, null));
     await h.cmd(() => h.engine.closeEntries([s2.id]));
-    // 源条目留一个陈旧的「链接新开」询问；目标条目的询问不应被误删
-    await h.db.asks.add({ id: 'ask-s1', type: 'linkOpenTarget', entryId: s1.id, createdAt: 1 });
-    await h.db.asks.add({ id: 'ask-t0', type: 'linkOpenTarget', entryId: t0.id, createdAt: 1 });
     await h.db.entries.update(s1.id, { keepAlive: true, discardMinutes: 7 });
     const before = new Map((await h.entries()).map((e) => [e.id, e]));
     const targetBefore = (await h.db.entries.get(t0.id))!;
@@ -1748,8 +1735,6 @@ describe('分组并入分组', () => {
     expect(s1After.discardMinutes).toBe(7);
     expect(s1After.tabId).not.toBe(NO_TAB);
     expect((await h.db.entries.get(s2.id))!.tabId).toBe(NO_TAB);
-    // 只清掉被并入条目的询问
-    expect((await h.db.asks.toArray()).map((a) => a.id)).toEqual(['ask-t0']);
     // 窗口视图不变
     expect((await h.db.windows.get(1))!.spaceId).toBe(work.id);
     // 真实标签顺序：d → t0 → s1 → s3

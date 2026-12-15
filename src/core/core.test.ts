@@ -33,14 +33,14 @@ describe('settings', () => {
   it('首次询问型字段没有默认值', () => {
     const s = normalizeSettings({});
     expect(s.spaceSwitchMode).toBeUndefined();
-    expect(s.linkOpenTarget).toBeUndefined();
     expect(s.duplicateAction).toBeUndefined();
     expect(s.autoDiscard).toEqual(DEFAULT_SETTINGS.autoDiscard);
     expect(s.autoDiscard.action).toBe('discard');
     expect(s.externalCloseTemp).toBe('close');
   });
-  it('自动休眠动作做合法化', () => {
-    const s = normalizeSettings({ autoDiscard: { enabled: true, minutes: 0, action: 'nope' } });
+  it('已移除的 linkOpenTarget 不再保留；自动休眠动作做合法化', () => {
+    const s = normalizeSettings({ linkOpenTarget: 'opener', autoDiscard: { enabled: true, minutes: 0, action: 'nope' } });
+    expect('linkOpenTarget' in s).toBe(false);
     expect(s.autoDiscard).toEqual({ enabled: true, minutes: 0, action: 'discard' });
     expect(normalizeSettings({ autoDiscard: { enabled: true, minutes: -5, action: 'close' } }).autoDiscard).toMatchObject({ minutes: 30, action: 'close' });
   });

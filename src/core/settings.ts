@@ -15,8 +15,6 @@ export interface Settings {
   // ---- 首次询问型（无默认值）----
   /** Space 切换：close = 关闭本窗口内旧 Space 的标签，切回时恢复并激活目标 Space 的标签；keep = 只切换侧边栏视图，不关闭、不激活标签 */
   spaceSwitchMode?: 'close' | 'keep';
-  /** 链接新开的标签：temp = 进临时区（留下时归入来源分组）；opener = 直接进来源分组 */
-  linkOpenTarget?: 'temp' | 'opener';
   /** 打开已存在的网址：prompt = 提示；jump = 合并相同网址的条目并跳到已有；keep = 全部保留 */
   duplicateAction?: 'prompt' | 'jump' | 'keep';
   /** 浏览器重新打开时：restore = 恢复上次还开着的条目；none = 只对应 Chrome 自己恢复的标签 */
@@ -75,7 +73,7 @@ export interface Settings {
 export const THEME_IDS = ['indigo', 'graphite', 'aurora', 'sunset'] as const;
 export type ThemeId = (typeof THEME_IDS)[number];
 
-export type FirstAskKey = 'spaceSwitchMode' | 'linkOpenTarget' | 'duplicateAction' | 'startupRestore';
+export type FirstAskKey = 'spaceSwitchMode' | 'duplicateAction' | 'startupRestore';
 
 export const DEFAULT_SETTINGS: Settings = {
   duplicateScope: 'space',
@@ -118,6 +116,8 @@ export function normalizeSettings(raw: unknown): Settings {
     purgeRemoved: { ...DEFAULT_SETTINGS.purgeRemoved, ...(r.purgeRemoved ?? {}) },
     keepAliveRules: Array.isArray(r.keepAliveRules) ? r.keepAliveRules.filter((x) => typeof x === 'string') : [],
   };
+  // linkOpenTarget 已移除：旧设置不再保留在导出的设置里
+  delete (s as unknown as Record<string, unknown>).linkOpenTarget;
   if (!THEME_IDS.includes(s.theme)) s.theme = DEFAULT_SETTINGS.theme;
   if (!['system', 'light', 'dark'].includes(s.colorMode)) s.colorMode = DEFAULT_SETTINGS.colorMode;
   if (!['auto', 'zh', 'en'].includes(s.language)) s.language = DEFAULT_SETTINGS.language;
@@ -134,7 +134,7 @@ export function normalizeSettings(raw: unknown): Settings {
   for (const k of ['spaceSort', 'groupSort', 'entrySort'] as const) {
     if (!SORT_MODES.includes(s[k])) s[k] = 'custom';
   }
-  for (const k of ['spaceSwitchMode', 'linkOpenTarget', 'duplicateAction', 'startupRestore'] as const) {
+  for (const k of ['spaceSwitchMode', 'duplicateAction', 'startupRestore'] as const) {
     if (s[k] === null) delete s[k];
   }
   return s;

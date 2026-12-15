@@ -15,7 +15,7 @@ import {
   sortEntries,
   sortGroups,
 } from '../core/order';
-import { type ReclaimExplain, type ReclaimInput, autoCloseOn, autoDiscardOn, canDiscard, explainReclaim, externalCloseAction, isTrivialUrl, keepTargetGroup, urlKey } from '../core/policy';
+import { type ReclaimExplain, type ReclaimInput, autoCloseOn, autoDiscardOn, canDiscard, explainReclaim, externalCloseAction, isTrivialUrl, urlKey } from '../core/policy';
 import { type Candidate, inferWindowSpace, matchTabs } from '../core/reconcile';
 import type { DuplicateScope, Settings } from '../core/settings';
 import type { UndoPatch } from '../core/undo';
@@ -251,25 +251,12 @@ export class Engine {
     if (!(await this.managedTab(tab))) return;
     const tabId = tab.id!;
     const url = tab.url || tab.pendingUrl || '';
-    const settings = await this.getSettings();
+    // 新标签一律放进当前窗口显示的 Space 的临时区。Chrome 的 openerTabId 并不可靠
+    //（Ctrl+T、地址栏新开等也可能带着当前激活标签），无法据此稳定判断来源，所以不再按来源分组 / Space 推断。
     const opener = tab.openerTabId !== undefined ? await this.entryByTab(tab.openerTabId) : undefined;
-    const openerGroup = opener ? await this.db.groups.get(opener.groupId) : undefined;
-    const spaceId = opener?.spaceId ?? (await this.viewSpaceId(tab.windowId));
-
-    let group: Group;
-    let order: string;
-    let ask = false;
-    if (openerGroup && openerGroup.kind !== 'temp' && settings.linkOpenTarget === 'opener') {
-      group = openerGroup;
-      // 放在来源条目之后
-      const siblings = (await this.db.entries.where('groupId').equals(group.id).toArray()).sort(byOrder);
-      const i = siblings.findIndex((e) => e.id === opener!.id);
-      order = keyBetween(siblings[i]?.order, siblings[i + 1]?.order);
-    } else {
-      group = await this.groupOfKind(spaceId, 'temp');
-      order = keyAfter(await this.lastEntryOrder(group.id));
-      ask = !!(openerGroup && openerGroup.kind !== 'temp' && settings.linkOpenTarget === undefined);
-    }
+    const spaceId = await this.viewSpaceId(tab.windowId);
+    const group = await this.groupOfKind(spaceId, 'temp');
+    const order = keyAfter(await this.lastEntryOrder(group.id));
 
     const entry: Entry = {
       id: this.uuid(),
@@ -293,7 +280,6 @@ export class Engine {
       fresh: true,
     };
     await this.db.entries.add(entry);
-    if (ask) await this.db.asks.add({ id: this.uuid(), type: 'linkOpenTarget', entryId: entry.id, createdAt: this.now() });
     this.requestOrderSync(tab.windowId);
     return entry;
   }
@@ -726,6 +712,8 @@ export class Engine {
    * - wake：同一浏览器会话内 SW 被唤醒，校正绑定
    */
   async boot(kind: BootKind) {
+    // 旧版本留下的「链接新开」询问已没有对应功能，统一清掉
+    await this.db.asks.where('type').equals('linkOpenTarget').delete();
     await this.ensureSpace();
     if (kind === 'install') {
       await this.clearStartupRestoreState();
@@ -1224,30 +1212,20 @@ export class Engine {
     else await this.db.removed.clear();
   }
 
-  /** 📌留下：临时条目转入分组（默认：来源分组 → 本 Space 默认分组） */
+  /** 📌留下：临时条目转入分组（默认进入本 Space 的默认分组） */
   async keepEntries(ids: string[], targetGroupId?: string) {
     const entries = (await this.db.entries.bulkGet(ids)).filter((e): e is Entry => !!e);
     for (const e of entries) {
       const g = await this.db.groups.get(e.groupId);
       if (g?.kind !== 'temp' && !targetGroupId) continue;
       let target = targetGroupId ? await this.db.groups.get(targetGroupId) : undefined;
-      if (!target) {
-        const opener = e.openerEntryId ? await this.db.entries.get(e.openerEntryId) : undefined;
-        const openerGroup = opener ? await this.db.groups.get(opener.groupId) : undefined;
-        const def = await this.groupOfKind(e.spaceId, 'default');
-        target = (await this.db.groups.get(keepTargetGroup(e, openerGroup, def)))!;
-      }
+      if (!target) target = await this.groupOfKind(e.spaceId, 'default');
       await this.db.entries.update(e.id, {
         groupId: target.id,
         spaceId: target.spaceId,
         order: keyAfter(await this.lastEntryOrder(target.id)),
         initialUrl: e.url,
       });
-      await this.db.asks
-        .where('type')
-        .equals('linkOpenTarget')
-        .filter((a) => a.type === 'linkOpenTarget' && a.entryId === e.id)
-        .delete();
       if (isOpen(e)) this.requestOrderSync(e.windowId);
     }
   }
@@ -1273,11 +1251,6 @@ export class Engine {
       await this.db.entries.update(e.id, { groupId, spaceId: group.spaceId, order });
       if (isOpen(e)) windows.add(e.windowId);
     }
-    await this.db.asks
-      .where('type')
-      .equals('linkOpenTarget')
-      .filter((a) => a.type === 'linkOpenTarget' && moving.has(a.entryId))
-      .delete();
     windows.forEach((w) => this.requestOrderSync(w));
   }
 
@@ -1336,7 +1309,7 @@ export class Engine {
     if (!target) return;
     const s = await this.getSettings();
     const entries = sortEntries(await this.db.entries.where('groupId').equals(sourceGroupId).toArray(), s.entrySort);
-    await this.db.transaction('rw', [this.db.groups, this.db.entries, this.db.asks], async () => {
+    await this.db.transaction('rw', [this.db.groups, this.db.entries], async () => {
       if (entries.length) {
         let last = await this.lastEntryOrder(targetGroupId);
         const changes = entries.map((e) => {
@@ -1344,11 +1317,6 @@ export class Engine {
           return { key: e.id, changes: { groupId: targetGroupId, spaceId: target.spaceId, order: last } };
         });
         await this.db.entries.bulkUpdate(changes);
-        // 条目已离开临时区：清掉对应的「链接新开」首次询问
-        const ids = new Set(entries.map((e) => e.id));
-        const asks = (await this.db.asks.where('type').equals('linkOpenTarget').toArray()) as Extract<Ask, { type: 'linkOpenTarget' }>[];
-        const stale = asks.filter((a) => ids.has(a.entryId)).map((a) => a.id);
-        if (stale.length) await this.db.asks.bulkDelete(stale);
       }
       await this.db.groups.delete(sourceGroupId);
     });
@@ -1826,14 +1794,6 @@ export class Engine {
           }
         }
 
-        // 条目已离开临时区：清掉对应的「链接新开」首次询问
-        if (srcEntries.length) {
-          const ids = new Set(srcEntries.map((e) => e.id));
-          const asks = (await this.db.asks.where('type').equals('linkOpenTarget').toArray()) as Extract<Ask, { type: 'linkOpenTarget' }>[];
-          const stale = asks.filter((a) => ids.has(a.entryId)).map((a) => a.id);
-          if (stale.length) await this.db.asks.bulkDelete(stale);
-        }
-
         // 正在显示源 Space 的窗口切到主目标 Space；lastSpaceId 若为源则改主目标（其他 split 目标只接收分组和条目）
         const views = await this.db.windows.where('spaceId').equals(spaceId).toArray();
         for (const v of views) await this.db.windows.put({ windowId: v.windowId, spaceId: target.id });
@@ -1918,23 +1878,6 @@ export class Engine {
     await this.unbind(leaving, { wasOpen: true });
     await this.closeTabs(leaving.map((e) => e.tabId));
     this.requestOrderSync(windowId);
-  }
-
-  /** 首次询问（链接新开）回答后：若选「直接进来源分组」，把之前临时放进临时区的条目移过去 */
-  async resolveLinkOpenAsks(choice: 'temp' | 'opener') {
-    const asks = (await this.db.asks.where('type').equals('linkOpenTarget').toArray()) as Extract<Ask, { type: 'linkOpenTarget' }>[];
-    if (choice === 'opener') {
-      for (const a of asks) {
-        const e = await this.db.entries.get(a.entryId);
-        if (!e?.openerEntryId) continue;
-        const g = await this.db.groups.get(e.groupId);
-        if (g?.kind !== 'temp') continue;
-        const opener = await this.db.entries.get(e.openerEntryId);
-        const og = opener ? await this.db.groups.get(opener.groupId) : undefined;
-        if (og && og.kind !== 'temp') await this.moveEntries([e.id], og.id, null);
-      }
-    }
-    await this.db.asks.bulkDelete(asks.map((a) => a.id));
   }
 
   /**

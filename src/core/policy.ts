@@ -79,19 +79,6 @@ export function externalCloseAction(kind: GroupKind, s: Settings): 'close' | 're
   return kind === 'temp' ? s.externalCloseTemp : s.externalCloseGrouped;
 }
 
-/**
- * 📌留下：临时条目应进入哪个分组。
- * 来源条目仍存在且不在临时区 → 来源分组；否则 → 本 Space 的默认分组。
- */
-export function keepTargetGroup(
-  entry: Pick<Entry, 'spaceId'>,
-  openerGroup: Group | undefined,
-  defaultGroup: Group,
-): string {
-  if (openerGroup && openerGroup.kind !== 'temp' && openerGroup.spaceId === entry.spaceId) return openerGroup.id;
-  return defaultGroup.id;
-}
-
 /** 全局自动休眠是否开启：开关打开且时间大于 0（时间设为 0 也视为关闭） */
 export function autoDiscardOn(s: Pick<Settings, 'autoDiscard'>): boolean {
   return s.autoDiscard.enabled && s.autoDiscard.minutes > 0;

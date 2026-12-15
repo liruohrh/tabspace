@@ -217,11 +217,6 @@ export const zh = {
       close: ['关闭它们，切回来时自动恢复', '标签栏里只保留当前 Space 的标签，省内存；切回时以休眠方式恢复。页面内的临时状态（滚动位置、未提交表单）会丢失。'],
       keep: ['保持打开，只切换侧边栏', '切换 Space 时当前标签页保持不动，不会跳到目标 Space 的标签；标签继续在后台开着（可被自动休眠），页面状态不丢；Chrome 标签栏里会混着各 Space 的标签。'],
     },
-    linkOpenTarget: {
-      title: '从分组里的页面点链接新开的标签，放在哪里？',
-      temp: ['先放进临时区', '关掉就消失；点 📌 留下时自动归入它的来源分组。'],
-      opener: ['直接放进来源分组', '无需整理，但分组容易被顺手点开的页面撑大。'],
-    },
     duplicateAction: {
       title: '打开一个已经存在的网址时怎么做？',
       prompt: ['提示', '在侧边栏底部提示，由你选择「跳到已有」或「保留两个」。'],
@@ -329,7 +324,6 @@ export const zh = {
     colorModeHint: '跟随系统时，系统切换深浅色，界面也跟着切换。',
     spaceSwitchLabel: '切换 Space 时',
     spaceSwitchHint: '关闭：标签栏只留当前 Space，切回时恢复并切到目标 Space 的标签；保持：只切换侧边栏，当前标签不变。',
-    linkOpenLabel: '从分组页面点链接新开的标签',
     duplicateScopeLabel: '重复网址的检查范围',
     duplicateScopeHint: '重复检测、跳到已有时的合并和「合并重复条目」都按这个范围处理。默认只在当前 Space 里比较，不会动到其他 Space 的相同网址。',
     duplicateScopeSpace: '当前 Space',

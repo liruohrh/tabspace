@@ -57,7 +57,7 @@ try {
   // 预先回答其他首次询问，免得弹窗挡住操作；startupRestore 留到第 6 部分专门测
   await sw.evaluate(async () => {
     const got = await chrome.storage.sync.get('settings');
-    await chrome.storage.sync.set({ settings: { ...(got.settings ?? {}), spaceSwitchMode: 'keep', linkOpenTarget: 'temp', duplicateAction: 'prompt' } });
+    await chrome.storage.sync.set({ settings: { ...(got.settings ?? {}), spaceSwitchMode: 'keep', duplicateAction: 'prompt' } });
   });
 
   // 测试页面都开在普通窗口里，稍后移动到不同 Space / 分组
@@ -2309,7 +2309,7 @@ try {
     check(await startupRow.isVisible(), '设置页「标签行为」里有「重新打开浏览器时」');
     const tabsText = await tabsCard.innerText();
     check(
-      ['切换 Space 时', '从分组页面点链接新开的标签', '打开已存在的网址时'].every((label) => tabsText.includes(label)),
+      ['切换 Space 时', '打开已存在的网址时'].every((label) => tabsText.includes(label)),
       '其他首次询问项也按分类放进「标签行为」',
     );
     check((await opt.getByText('首次询问的选择').count()) === 0, '设置页没有单独的「首次询问的选择」分区');

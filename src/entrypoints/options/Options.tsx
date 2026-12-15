@@ -421,13 +421,6 @@ export function Options() {
                 onChange={(v) => set({ duplicateAction: v })}
               />
             </SettingRow>
-            <SettingRow label={t.options.linkOpenLabel}>
-              <ChoiceSelect
-                value={s.linkOpenTarget}
-                options={askOpts('linkOpenTarget') as [Settings['linkOpenTarget'] & string, string, string?][]}
-                onChange={(v) => set({ linkOpenTarget: v })}
-              />
-            </SettingRow>
             <SettingRow label={t.options.spaceSwitchLabel} hint={t.options.spaceSwitchHint}>
               <ChoiceSelect
                 value={s.spaceSwitchMode}

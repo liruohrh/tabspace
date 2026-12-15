@@ -227,11 +227,6 @@ export const en: Dictionary = {
         'Switching Spaces leaves tabs untouched and does not jump to the target Space’s tabs; tabs stay open in the background (and may be auto-slept), keeping page state. Tabs from different Spaces mix in the Chrome tab strip.',
       ],
     },
-    linkOpenTarget: {
-      title: 'Where should a new tab opened from a link on a group page go?',
-      temp: ['Temp first', 'It disappears when closed; clicking 📌 Keep files it under its source group.'],
-      opener: ['Directly into the source group', 'No cleanup needed, but groups can grow with pages opened along the way.'],
-    },
     duplicateAction: {
       title: 'What should happen when opening a URL that already exists?',
       prompt: ['Ask', 'Show a prompt below the list in the side panel; you choose Go to existing or Keep both.'],
@@ -344,7 +339,6 @@ export const en: Dictionary = {
     spaceSwitchLabel: 'When switching Spaces',
     spaceSwitchHint:
       'Close: only the current Space keeps its tabs; switching back restores its tabs and activates the target Space tab. Keep: only the side panel view changes; the current tab stays put.',
-    linkOpenLabel: 'New tab opened from a link in a group page',
     duplicateScopeLabel: 'Duplicate URL scope',
     duplicateScopeHint: 'Duplicate detection, merging when jumping to an existing entry, and Merge duplicate entries all use this scope. The default compares only the current Space, leaving identical URLs in other Spaces alone.',
     duplicateScopeSpace: 'Current Space',

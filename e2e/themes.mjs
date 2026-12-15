@@ -37,7 +37,7 @@ try {
     chrome.windows.getCurrent = async () => ({ ...(await orig()), id });
   }, normalWin);
   // 预先回答首次询问，免得弹窗挡住
-  await panel.evaluate(() => chrome.storage.sync.set({ settings: { linkOpenTarget: 'temp', spaceSwitchMode: 'keep', duplicateAction: 'prompt' } }));
+  await panel.evaluate(() => chrome.storage.sync.set({ settings: { spaceSwitchMode: 'keep', duplicateAction: 'prompt' } }));
   await panel.reload();
   await sleep(800);
 
