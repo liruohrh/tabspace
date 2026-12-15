@@ -14,8 +14,8 @@ export interface Settings {
   spaceSwitchMode?: 'close' | 'keep';
   /** 链接新开的标签：temp = 进临时区（留下时归入来源分组）；opener = 直接进来源分组 */
   linkOpenTarget?: 'temp' | 'opener';
-  /** 打开已存在的网址：prompt = 提示；jump = 直接跳到已有条目 */
-  duplicateAction?: 'prompt' | 'jump';
+  /** 打开已存在的网址：prompt = 提示；jump = 跳到已有；keep = 保留两个 */
+  duplicateAction?: 'prompt' | 'jump' | 'keep';
   /** 浏览器重新打开时：restore = 恢复上次还开着的条目；none = 只对应 Chrome 自己恢复的标签 */
   startupRestore?: 'restore' | 'none';
 

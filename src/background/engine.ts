@@ -1952,10 +1952,11 @@ export class Engine {
     const dup = await this.findDuplicate(entry);
     if (!dup) return;
     const s = await this.getSettings();
-    await this.log('info', 'event', t.engineLogs.duplicate(label(entry), s.duplicateAction === 'jump'));
+    await this.log('info', 'event', t.engineLogs.duplicate(label(entry), s.duplicateAction ?? 'prompt'));
     if (s.duplicateAction === 'jump') {
       await this.jumpToExisting(entry, dup, tab.windowId);
-    } else {
+    } else if (s.duplicateAction !== 'keep') {
+      // 未设置或「提示」：等用户在侧边栏选择；「保留两个」则什么都不用做
       await this.db.asks.add({ id: this.uuid(), type: 'duplicate', entryId: entry.id, existingEntryId: dup.id, createdAt: this.now() });
     }
   }

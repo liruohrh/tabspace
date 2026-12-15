@@ -369,6 +369,17 @@ describe('重复检测', () => {
     expect(fake.tabList.find((t) => t.id === a.tabId)!.active).toBe(true);
   });
 
+  it('keep 模式：新开已存在的网址 → 保留两个，不生成询问', async () => {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'https://a.com', { active: true });
+    const h = await installed({ chrome: fake, settings: { duplicateAction: 'keep' } });
+    await h.cmd(() => h.engine.boot('install'));
+    await h.fake.userOpen(1, 'https://a.com/#x', 2);
+    await h.settle();
+    expect((await h.entries()).filter((e) => e.url.startsWith('https://a.com'))).toHaveLength(2);
+    expect(await h.db.asks.where('type').equals('duplicate').count()).toBe(0);
+  });
+
   it('未设置时生成询问', async () => {
     const fake = new FakeChrome();
     fake.seedTab(1, 'https://a.com', { active: true });

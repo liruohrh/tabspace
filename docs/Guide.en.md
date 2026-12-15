@@ -167,12 +167,12 @@ If you do not want to configure it on the first restart, just dismiss the prompt
 
 ## 8. Duplicate URLs
 
-When opening a URL that already exists, the first time asks you: **Ask me** (a bottom prompt with Go to existing / Keep both), or **Jump to the existing entry** (closes the newly opened tab automatically). Change it later in Settings → Tab behavior → When opening a URL that already exists.
+When opening a URL that already exists, the first time shows a prompt below the list: **Go to existing** (closes the new tab and switches to the existing entry) or **Keep both** (both entries stay). After you choose, tabspace asks whether to handle duplicate URLs this way from now on: **Set as default** saves that choice as the setting, while **Ask every time** saves **Ask**, so future duplicates only show the bottom prompt. Change it later in Settings → Tab behavior → When opening a URL that already exists: **Ask** / **Go to existing** / **Keep both**.
 ≡ menu → Merge duplicate entries cleans duplicates in the current Space at once (undoable).
 
 ## 9. Settings, first asks, import / export
 
-- Behaviors with room for disagreement are settings. Four **first-ask** settings **have no default**: Space switching, where link-opened tabs go, duplicate URL handling, and whether to restore previously open tabs when reopening the browser. The first time each matters, a dialog asks and saves your choice; change it in Settings → Tab behavior at any time, or clear it to be asked again.
+- Behaviors with room for disagreement are settings. Four **first-ask** settings **have no default**: Space switching, where link-opened tabs go, duplicate URL handling, and whether to restore previously open tabs when reopening the browser. The first time each matters, tabspace asks (for duplicate URLs it first shows the Go to existing / Keep both bottom prompt, then asks whether to set that as the default) and saves your choice; change it in Settings → Tab behavior at any time, or clear it to be asked again.
 - **Sync**: settings sync automatically with your Chrome account; synced or imported settings are not asked again.
 - **Import / export**: Settings → Import / export can export settings only, data only, or everything. Importing data offers Merge or Replace.
 - **Import from OneTab**: choose a OneTab HTML export at the same place. Each top-level record becomes a Space, nested groups in a record become groups, and links directly under a record go into that Space's Default group; same-name Spaces / groups are reused, and the same URL (ignoring `#hash`) keeps only the first occurrence. You can also import simple JSON like `{"format":"tabspace-links","spaces":[{"name":"Work","links":["https://…"],"groups":[{"name":"Docs","links":[{"url":"https://…","title":"…"}]}]}]}`.

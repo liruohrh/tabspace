@@ -189,6 +189,13 @@ export const zh = {
   dupExists: '已存在相同网址的条目',
   dupJump: '跳到已有',
   dupKeep: '保留两个',
+  dupRememberTitle: '以后遇到重复的网址都这样处理？',
+  dupRememberDefault: '设为默认',
+  dupRememberJumpDesc: '以后自动跳到已有条目，不再提示。',
+  dupRememberKeepDesc: '以后自动保留两个条目，不再提示。',
+  dupRememberPrompt: '每次都提示',
+  dupRememberPromptDesc: '以后每次都在底部提示，由你选择「跳到已有」或「保留两个」。',
+  dupRememberNote: '可以在设置 →「标签行为」里随时修改。',
   reasons: {
     user: '手动移除',
     external: '在插件外关闭',
@@ -212,8 +219,9 @@ export const zh = {
     },
     duplicateAction: {
       title: '打开一个已经存在的网址时怎么做？',
-      prompt: ['提示我', '在侧边栏提示，由你选择跳到已有条目或保留两个。'],
-      jump: ['直接跳到已有条目', '自动关掉新开的标签，切换到已有的那个。'],
+      prompt: ['提示', '在侧边栏底部提示，由你选择「跳到已有」或「保留两个」。'],
+      jump: ['跳到已有', '自动关掉新开的标签，切换到已有的那个。'],
+      keep: ['保留两个', '两个条目都保留，不弹提示。'],
     },
     startupRestore: {
       title: '重新打开浏览器时，要恢复上次还开着的标签吗？',
@@ -318,6 +326,7 @@ export const zh = {
     spaceSwitchHint: '关闭：标签栏只留当前 Space，切回时恢复并切到目标 Space 的标签；保持：只切换侧边栏，当前标签不变。',
     linkOpenLabel: '从分组页面点链接新开的标签',
     duplicateLabel: '打开已存在的网址时',
+    duplicateHint: '提示：在底部提示「跳到已有 / 保留两个」；跳到已有：自动关掉新标签并切到已有条目；保留两个：两个条目都保留。',
     uiModeLabel: '界面位置',
     uiModeHint: '侧边栏：常驻窗口一侧，最小宽度由 Chrome 决定。固定标签页：像 OneTab 一样钉在每个窗口标签栏的最左边，不占网页宽度，用工具栏图标或 Alt+T 切过去。',
     uiModeSidepanel: '侧边栏',
@@ -554,7 +563,8 @@ export const zh = {
     restoreDeclined: '按选择不恢复上次打开的标签',
     restoreDone: (n: number) => `恢复上次打开的标签：${n} 个`,
     restoreDismissed: '已关闭首次询问：本次不恢复上次打开的标签',
-    duplicate: (name: string, jump: boolean) => `重复网址：${name}（${jump ? '跳到已有条目' : '等待用户选择'}）`,
+    duplicate: (name: string, action: string) =>
+      `重复网址：${name}（${action === 'jump' ? '跳到已有' : action === 'keep' ? '保留两个' : '等待用户选择'}）`,
     reclaimCheck: (open: number, sleeping: number, closed: number) => `回收检查：已打开 ${open} 个，休眠 ${sleeping}，关闭 ${closed}`,
     reclaimNext: (mins: number, name: string) => `；最近一个将在约 ${mins} 分钟后休眠：${name}`,
     converted: (src: string, target: string, main: string, split: boolean) =>

@@ -192,6 +192,13 @@ export const en: Dictionary = {
   dupExists: 'An entry with the same URL already exists',
   dupJump: 'Go to existing',
   dupKeep: 'Keep both',
+  dupRememberTitle: 'Handle duplicate URLs this way from now on?',
+  dupRememberDefault: 'Set as default',
+  dupRememberJumpDesc: 'Automatically go to the existing entry from now on, without asking.',
+  dupRememberKeepDesc: 'Automatically keep both entries from now on, without asking.',
+  dupRememberPrompt: 'Ask every time',
+  dupRememberPromptDesc: 'Show the bottom prompt every time and let you choose Go to existing or Keep both.',
+  dupRememberNote: 'You can change this later in Settings → Tab behavior.',
   reasons: {
     user: 'Removed manually',
     external: 'Closed outside the extension',
@@ -221,8 +228,9 @@ export const en: Dictionary = {
     },
     duplicateAction: {
       title: 'What should happen when opening a URL that already exists?',
-      prompt: ['Ask me', 'Show a prompt in the side panel; you choose to jump to the existing entry or keep both.'],
-      jump: ['Jump to the existing entry', 'Automatically close the new tab and switch to the existing one.'],
+      prompt: ['Ask', 'Show a prompt below the list in the side panel; you choose Go to existing or Keep both.'],
+      jump: ['Go to existing', 'Automatically close the new tab and switch to the existing entry.'],
+      keep: ['Keep both', 'Keep both entries and do not prompt.'],
     },
     startupRestore: {
       title: 'When reopening the browser, restore the tabs that were open last time?',
@@ -332,6 +340,7 @@ export const en: Dictionary = {
       'Close: only the current Space keeps its tabs; switching back restores its tabs and activates the target Space tab. Keep: only the side panel view changes; the current tab stays put.',
     linkOpenLabel: 'New tab opened from a link in a group page',
     duplicateLabel: 'When opening a URL that already exists',
+    duplicateHint: 'Ask: show a bottom prompt with Go to existing / Keep both; Go to existing: close the new tab and switch to the existing entry; Keep both: keep both entries.',
     uiModeLabel: 'Where the interface lives',
     uiModeHint:
       'Side panel: docked to the window side; Chrome sets the minimum width. Pinned tab: pinned to the left edge of every window’s tab strip like OneTab, taking no page width; switch to it with the toolbar icon or Alt+T.',
@@ -575,7 +584,8 @@ export const en: Dictionary = {
     restoreDeclined: 'Chose not to restore previously open tabs',
     restoreDone: (n: number) => `Restored previously open tabs: ${n}`,
     restoreDismissed: 'First ask dismissed: not restoring previously open tabs this time',
-    duplicate: (name: string, jump: boolean) => `Duplicate URL: ${name} (${jump ? 'jump to existing entry' : 'waiting for user choice'})`,
+    duplicate: (name: string, action: string) =>
+      `Duplicate URL: ${name} (${action === 'jump' ? 'go to existing entry' : action === 'keep' ? 'keep both' : 'waiting for user choice'})`,
     reclaimCheck: (open: number, sleeping: number, closed: number) =>
       `Cleanup check: ${open} open, ${sleeping} slept, ${closed} closed`,
     reclaimNext: (mins: number, name: string) => `; next one sleeps in about ${mins} min: ${name}`,

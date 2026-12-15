@@ -184,6 +184,16 @@ try {
   const getSettings = () => panel.evaluate(() => chrome.storage.sync.get('settings').then((r) => r.settings ?? {}));
   const setSettings = (patch) =>
     panel.evaluate((p) => chrome.storage.sync.get('settings').then((r) => chrome.storage.sync.set({ settings: { ...(r.settings ?? {}), ...p } })), patch);
+  const unsetSetting = (key) =>
+    panel.evaluate(
+      (k) =>
+        chrome.storage.sync.get('settings').then((r) => {
+          const s = { ...(r.settings ?? {}) };
+          delete s[k];
+          return chrome.storage.sync.set({ settings: s });
+        }),
+      key,
+    );
   const resetStartupSetting = () =>
     panel.evaluate(() =>
       chrome.storage.sync.get('settings').then((r) => {
@@ -1517,6 +1527,81 @@ try {
     check((await getSettings()).duplicateAction === 'prompt', '关闭重复网址提示不改变设置（duplicateAction 仍为 prompt）');
   }
 
+  section('3. 首次重复网址：先执行动作，再问要不要设为默认');
+  {
+    await unsetSetting('duplicateAction');
+    await sleep(400);
+    const [first] = Object.values(await openTabs(['/dup-first']));
+    check(!!first, '准备一个全新的重复测试网址');
+    const dupBar = panel.locator('div.pointer-events-auto').filter({ hasText: '已存在相同网址的条目' });
+    const createDupTab = (suffix) =>
+      panel.evaluate(([url, wid]) => chrome.tabs.create({ url, windowId: wid, active: true }), [`${base}/dup-first#${suffix}`, normalWin]);
+
+    const dupTab = await createDupTab('second');
+    await dupBar.waitFor({ state: 'visible', timeout: 8000 });
+    check(
+      (await dupBar.getByRole('button', { name: '跳到已有', exact: true }).isVisible()) &&
+        (await dupBar.getByRole('button', { name: '保留两个', exact: true }).isVisible()),
+      '未设置时直接显示「跳到已有 / 保留两个」',
+    );
+    check((await dialog().count()) === 0, '未设置时不再先弹首次询问对话框');
+    await dupBar.getByRole('button', { name: '跳到已有', exact: true }).click();
+    const remember = dialog();
+    await remember.waitFor({ state: 'visible', timeout: 4000 });
+    const rememberText = (await remember.innerText()).replace(/\s+/g, ' ');
+    check(
+      rememberText.includes('以后遇到重复的网址都这样处理？') && rememberText.includes('设为默认') && rememberText.includes('每次都提示'),
+      '动作执行后询问是否设为默认',
+    );
+    await remember.getByRole('button', { name: /每次都提示/ }).click();
+    await remember.waitFor({ state: 'hidden', timeout: 4000 });
+    await sleep(500);
+    check((await getSettings()).duplicateAction === 'prompt', '选「每次都提示」保存 duplicateAction=prompt');
+    check(
+      (await entriesData()).filter((e) => e.url.startsWith(`${base}/dup-first`)).length === 1 && !(await tabsAll()).some((t) => t.id === dupTab.id),
+      '「跳到已有」已执行：新标签关闭，只剩原条目',
+    );
+
+    const dupTab2 = await createDupTab('third');
+    await dupBar.waitFor({ state: 'visible', timeout: 8000 });
+    await sleep(400);
+    check((await dialog().count()) === 0, '已保存为提示后不再弹「设为默认」询问');
+    await dupBar.getByRole('button', { name: '保留两个', exact: true }).click();
+    await waitFor(async () => (await panel.locator('div.pointer-events-auto').filter({ hasText: '已存在相同网址的条目' }).count()) === 0, {
+      label: '重复网址提示消失',
+      timeout: 4000,
+    });
+    check((await entriesData()).filter((e) => e.url.startsWith(`${base}/dup-first`)).length === 2, '「保留两个」保留两条');
+    void dupTab2;
+
+    await unsetSetting('duplicateAction');
+    await sleep(400);
+    const dupTab3 = await createDupTab('fourth');
+    await dupBar.waitFor({ state: 'visible', timeout: 8000 });
+    await dupBar.getByRole('button', { name: '保留两个', exact: true }).click();
+    const remember2 = dialog();
+    await remember2.waitFor({ state: 'visible', timeout: 4000 });
+    await remember2.getByRole('button', { name: /设为默认/ }).click();
+    await remember2.waitFor({ state: 'hidden', timeout: 4000 });
+    await sleep(500);
+    check((await getSettings()).duplicateAction === 'keep', '选「设为默认」保存 duplicateAction=keep');
+    check((await entriesData()).filter((e) => e.url.startsWith(`${base}/dup-first`)).length === 3, '设为默认时这次动作也执行了');
+
+    const dupTab4 = await createDupTab('fifth');
+    await sleep(1000);
+    check(
+      (await panel.locator('div.pointer-events-auto').filter({ hasText: '已存在相同网址的条目' }).count()) === 0,
+      'keep 模式不再显示重复网址提示',
+    );
+    check((await dialog().count()) === 0, 'keep 模式不再弹询问');
+    check((await entriesData()).filter((e) => e.url.startsWith(`${base}/dup-first`)).length === 4, 'keep 模式自动保留两个');
+    void dupTab3;
+    void dupTab4;
+
+    await setSettings({ duplicateAction: 'prompt' });
+    await sleep(400);
+  }
+
   // ======================================================================
   // 5. 拖拽：确认（跨 Space / 合并）、撤销、排序、虚拟滚动
   // ======================================================================
@@ -2214,6 +2299,15 @@ try {
       '其他首次询问项也按分类放进「标签行为」',
     );
     check((await opt.getByText('首次询问的选择').count()) === 0, '设置页没有单独的「首次询问的选择」分区');
+    const dupRow = tabsCard.locator('div.items-start').filter({ hasText: '打开已存在的网址时' }).first();
+    await dupRow.getByRole('combobox').click();
+    const dupOpts = await opt.getByRole('option').allInnerTexts();
+    check(
+      ['提示', '跳到已有', '保留两个'].every((label) => dupOpts.includes(label)),
+      '重复网址设置的三个选项和底部提示按钮文案一致',
+    );
+    await opt.keyboard.press('Escape');
+    await sleep(250);
     const shown = (await startupRow.getByRole('combobox').innerText()).trim();
     check(shown.includes('恢复上次打开的标签'), `设置页显示已保存的选择（${shown}）`);
 

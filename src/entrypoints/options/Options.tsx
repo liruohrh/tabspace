@@ -400,7 +400,7 @@ export function Options() {
             <SettingRow label={t.options.syncTabOrderLabel} hint={t.options.syncTabOrderHint}>
               <Switch checked={s.syncTabOrder} onCheckedChange={(v) => set({ syncTabOrder: v })} />
             </SettingRow>
-            <SettingRow label={t.options.duplicateLabel}>
+            <SettingRow label={t.options.duplicateLabel} hint={t.options.duplicateHint}>
               <ChoiceSelect value={s.duplicateAction} options={askOpts('duplicateAction') as [Settings['duplicateAction'] & string, string][]} onChange={(v) => set({ duplicateAction: v })} />
             </SettingRow>
             <SettingRow label={t.options.linkOpenLabel}>

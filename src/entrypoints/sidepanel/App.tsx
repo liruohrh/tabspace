@@ -83,7 +83,7 @@ export function App() {
   const prevSpaceIdRef = useRef(spaceId);
   const spaceChangedAtRef = useRef(0);
   const sleepSoon = useSleepSoon({ settings, entries, groups: rawGroups, space, activeTabId });
-  const dupAsks = useBackgroundAsks(data.asks, settings, windowId, dialogs);
+  const { dupAsks, resolveDuplicate } = useBackgroundAsks(data.asks, settings, windowId, dialogs);
 
   // ---- 操作与菜单 ----
   const resetSearch = useCallback(() => setQuery(''), []);
@@ -431,7 +431,7 @@ export function App() {
         </motion.div>
       </div>
 
-      {dupAsks.length > 0 && <DupAsks asks={dupAsks} windowId={windowId} />}
+      {dupAsks.length > 0 && <DupAsks asks={dupAsks} onResolve={resolveDuplicate} />}
       {menu.element}
       {movePicker && (
         <MovePicker
