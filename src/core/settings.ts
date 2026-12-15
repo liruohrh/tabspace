@@ -27,6 +27,7 @@ export interface Settings {
   duplicateScope: DuplicateScope;
   /** 在插件外关闭（Ctrl+W、原生 ×、网页自关、关窗口） */
   externalCloseGrouped: 'close' | 'remove';
+  /** 关闭临时区标签（插件内关闭、Ctrl+W、原生 ×、网页自关、关窗口）时保留还是移除条目 */
   externalCloseTemp: 'close' | 'remove';
   /** 在一个窗口点击开在另一个窗口的条目：move = 移到当前窗口；focus = 跳到那个窗口 */
   crossWindowClick: 'move' | 'focus';
@@ -34,7 +35,8 @@ export interface Settings {
   tempPosition: 'top' | 'bottom';
   /** 真实标签顺序跟随侧边栏 */
   syncTabOrder: boolean;
-  autoDiscard: { enabled: boolean; minutes: number };
+  /** 自动休眠：到期后只休眠标签页，或直接关闭标签页（保留条目） */
+  autoDiscard: { enabled: boolean; minutes: number; action: 'discard' | 'close' };
   autoClose: { enabled: boolean; hours: number };
   purgeRemoved: { enabled: boolean; days: number };
   /** 保活域名规则：每行一条，支持 example.com（含子域名）、*.example.com、或以 / 开头结尾的正则 */
@@ -78,11 +80,11 @@ export type FirstAskKey = 'spaceSwitchMode' | 'linkOpenTarget' | 'duplicateActio
 export const DEFAULT_SETTINGS: Settings = {
   duplicateScope: 'space',
   externalCloseGrouped: 'close',
-  externalCloseTemp: 'remove',
+  externalCloseTemp: 'close',
   crossWindowClick: 'move',
   tempPosition: 'top',
   syncTabOrder: true,
-  autoDiscard: { enabled: true, minutes: 30 },
+  autoDiscard: { enabled: true, minutes: 30, action: 'discard' },
   autoClose: { enabled: true, hours: 12 },
   purgeRemoved: { enabled: true, days: 30 },
   keepAliveRules: [],
@@ -120,6 +122,12 @@ export function normalizeSettings(raw: unknown): Settings {
   if (!['system', 'light', 'dark'].includes(s.colorMode)) s.colorMode = DEFAULT_SETTINGS.colorMode;
   if (!['auto', 'zh', 'en'].includes(s.language)) s.language = DEFAULT_SETTINGS.language;
   if (!['scroll', 'fixed'].includes(s.spaceBarLayout)) s.spaceBarLayout = DEFAULT_SETTINGS.spaceBarLayout;
+  if (!['discard', 'close'].includes(s.autoDiscard.action)) s.autoDiscard.action = 'discard';
+  const discardMinutes = Number(s.autoDiscard.minutes);
+  s.autoDiscard.minutes = Number.isFinite(discardMinutes) && discardMinutes >= 0 ? Math.round(discardMinutes) : DEFAULT_SETTINGS.autoDiscard.minutes;
+  const closeHours = Number(s.autoClose.hours);
+  s.autoClose.hours = Number.isFinite(closeHours) && closeHours >= 0 ? Math.round(closeHours) : DEFAULT_SETTINGS.autoClose.hours;
+  if (!['close', 'remove'].includes(s.externalCloseTemp)) s.externalCloseTemp = DEFAULT_SETTINGS.externalCloseTemp;
   if (!['space', 'all'].includes(s.duplicateScope)) s.duplicateScope = DEFAULT_SETTINGS.duplicateScope;
   const max = Math.round(Number(s.spaceBarFixedMax));
   s.spaceBarFixedMax = Number.isFinite(max) ? Math.min(9, Math.max(1, max)) : DEFAULT_SETTINGS.spaceBarFixedMax;

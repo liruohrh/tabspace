@@ -391,6 +391,7 @@ export function App() {
                 selected={sel.selected}
                 tempTotal={spaces.length > 1 ? data.tempTotal : undefined}
                 sleepSoon={sleepSoon}
+                sleepClosesTab={settings?.autoDiscard.action === 'close'}
                 onEntryClick={sel.onEntryClick}
                 onEntryMenu={menus.entryMenu}
                 onGroupMenu={menus.groupMenu}

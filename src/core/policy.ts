@@ -92,6 +92,16 @@ export function keepTargetGroup(
   return defaultGroup.id;
 }
 
+/** 全局自动休眠是否开启：开关打开且时间大于 0（时间设为 0 也视为关闭） */
+export function autoDiscardOn(s: Pick<Settings, 'autoDiscard'>): boolean {
+  return s.autoDiscard.enabled && s.autoDiscard.minutes > 0;
+}
+
+/** 全局自动关闭是否开启：开关打开且小时数大于 0（设为 0 也视为关闭） */
+export function autoCloseOn(s: Pick<Settings, 'autoClose'>): boolean {
+  return s.autoClose.enabled && s.autoClose.hours > 0;
+}
+
 /**
  * 生效的自动休眠时间（分钟）：条目 → 分组 → 全局。
  * 条目或分组单独设置了时间时，即使全局关闭了自动休眠也照样生效；都没有设置且全局关闭时返回 null。
@@ -103,7 +113,7 @@ export function effectiveDiscardMinutes(
 ): number | null {
   const own = entry.discardMinutes ?? group?.discardMinutes;
   if (own != null && own > 0) return own;
-  return s.autoDiscard.enabled && s.autoDiscard.minutes > 0 ? s.autoDiscard.minutes : null;
+  return autoDiscardOn(s) ? s.autoDiscard.minutes : null;
 }
 
 export interface ReclaimInput {
@@ -151,7 +161,7 @@ export function explainReclaim(items: ReclaimInput[], s: Settings, now: number):
     if (entry.tabId === NO_TAB) continue;
     const last = Math.max(entry.lastActiveAt || 0, tab.lastAccessed || 0);
     const idleMs = Math.max(0, now - last);
-    const closeOn = s.autoClose.enabled && s.autoClose.hours > 0;
+    const closeOn = autoCloseOn(s);
     const discardMin = effectiveDiscardMinutes(entry, group, s);
     const discardOn = discardMin !== null && canDiscard(entry.url);
     const closeInMs = closeOn ? s.autoClose.hours * 3600_000 - idleMs : null;

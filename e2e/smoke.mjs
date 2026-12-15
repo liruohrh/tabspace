@@ -75,13 +75,24 @@ try {
   check(!!eaClosed, '在插件外关闭分组标签：条目仍在');
   check(!(await liveUrls()).some((u) => u.endsWith('/a')), '真实标签已关闭');
 
-  // 3. 临时标签在插件外关闭 → 移除
+  // 3. 临时标签在插件外关闭 → 默认保留条目；设为移除后可在「最近移除」恢复
   const eb = await findEntry('/b');
   await b.close();
   await sleep(500);
-  check(!(await findEntry('/b')), '在插件外关闭临时标签：条目被移除');
-  await cmd('restoreRemoved', [eb.id]);
-  check(!!(await findEntry('/b')), '「最近移除」可以恢复');
+  check(!!(await findEntry('/b')), '在插件外关闭临时标签：默认保留条目');
+  await sw.evaluate(async () => {
+    const got = await chrome.storage.sync.get('settings');
+    await chrome.storage.sync.set({ settings: { ...(got.settings ?? {}), externalCloseTemp: 'remove' } });
+  });
+  const c = await ctx.newPage();
+  await c.goto(`${base}/c`);
+  await sleep(500);
+  const ec = await findEntry('/c');
+  await c.close();
+  await sleep(500);
+  check(!(await findEntry('/c')), '临时区关闭设为移除时：在插件外关闭临时标签 → 移除');
+  await cmd('restoreRemoved', [ec.id]);
+  check(!!(await findEntry('/c')), '「最近移除」可以恢复');
 
   // 4. 在插件里重新打开已关闭条目：同一条目，无重复
   await cmd('openEntry', ea.id, winId);

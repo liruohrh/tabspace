@@ -76,7 +76,7 @@ export function usePanelMenus({
   showRemoved,
 }: Deps) {
   const { spaces, space, rawGroups } = data;
-  const globalDiscard = settings?.autoDiscard.enabled ? settings.autoDiscard.minutes : null;
+  const globalDiscard = settings && settings.autoDiscard.enabled && settings.autoDiscard.minutes > 0 ? settings.autoDiscard.minutes : null;
 
   /** 「休眠时间 ▸」：跟随上一级 / 常用时长 / 自定义 */
   const discardMenu = useCallback(
@@ -146,7 +146,7 @@ export function usePanelMenus({
         { label: t.resetToInitial, icon: <RotateCcw />, disabled: !e.initialUrl || e.initialUrl === e.url, onSelect: () => void guard(() => call('resetToInitial', e.id)) },
         { label: t.copyLink, icon: <Copy />, onSelect: () => void navigator.clipboard.writeText(e.url) },
         SEP,
-        ...(!temp && open ? [{ label: t.close, icon: <Power />, onSelect: () => onEntryAction('close', e) }] : []),
+        ...(open ? [{ label: t.close, icon: <Power />, onSelect: () => onEntryAction('close', e) }] : []),
         { label: t.remove, icon: <Trash2 />, danger: true, onSelect: () => onEntryAction('remove', e) },
       ]);
     },
@@ -159,15 +159,14 @@ export function usePanelMenus({
       const temp = g.kind === 'temp';
       openMenu(at(ev), [
         { label: t.newTabInGroup, icon: <Plus />, onSelect: run('newtab') },
+        { label: t.openGroup, onSelect: run('open') },
+        { label: t.closeGroup, icon: <Power />, onSelect: run('close') },
         ...(temp
           ? [
               { label: t.tempToDefault, icon: <FolderInput />, onSelect: run('tempToDefault') },
               { label: t.tempToNewGroup, icon: <FolderPlus />, onSelect: run('tempToNewGroup') },
             ]
-          : [
-              { label: t.openGroup, onSelect: run('open') },
-              { label: t.closeGroup, icon: <Power />, onSelect: run('close') },
-            ]),
+          : []),
         { label: t.keepAlive, icon: <Zap />, checked: g.keepAlive, onSelect: run('keepAlive') },
         discardMenu('group', [g.id], g.discardMinutes, globalDiscard),
         { label: g.kind === 'normal' ? t.editGroup : t.editGroupFixed, icon: <Pencil />, onSelect: () => actions.editGroup(g) },

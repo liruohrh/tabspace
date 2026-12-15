@@ -44,8 +44,8 @@ export function GroupRow({ row, p, rowProps, cls }: { row: Extract<Row, { kind: 
     { a: 'newtab', tip: t.newTabInGroup, icon: <Plus />, show: true },
     { a: 'tempToDefault', tip: t.tempToDefault, icon: <FolderInput />, show: g.kind === 'temp' && row.count > 0 },
     { a: 'tempToNewGroup', tip: t.tempToNewGroup, icon: <FolderPlus />, show: g.kind === 'temp' && row.count > 0 },
-    { a: 'open', tip: t.openGroup, icon: <Play />, show: g.kind !== 'temp' && closed > 0 },
-    { a: 'close', tip: t.closeGroup, icon: <Power />, show: g.kind !== 'temp' && row.openCount + row.sleepCount > 0 },
+    { a: 'open', tip: t.openGroup, icon: <Play />, show: closed > 0 },
+    { a: 'close', tip: t.closeGroup, icon: <Power />, show: row.openCount + row.sleepCount > 0 },
     { a: 'keepAlive', tip: g.keepAlive ? t.keepAliveOff : t.keepAliveGroup, icon: <Zap />, show: true, on: g.keepAlive },
     { a: 'rename', tip: g.kind === 'normal' ? t.editGroup : t.editGroupFixed, icon: <Pencil />, show: true },
     { a: 'clearTemp', tip: t.clearTemp, icon: <Trash2 />, show: g.kind === 'temp' && row.count > 0, danger: true },
@@ -112,12 +112,12 @@ export function GroupRow({ row, p, rowProps, cls }: { row: Extract<Row, { kind: 
 }
 
 /** 即将休眠的倒计时：圆环随剩余秒数收缩 */
-function SleepCountdown({ ms }: { ms: number }) {
+function SleepCountdown({ ms, closesTab }: { ms: number; closesTab: boolean }) {
   const sec = Math.max(0, Math.ceil(ms / 1000));
   const frac = Math.max(0, Math.min(1, ms / 30000));
   const C = 2 * Math.PI * 6;
   return (
-    <span data-tip={t.sleepIn(sec)} className="inline-flex items-center gap-0.5 text-[10px] font-medium text-primary tabular-nums">
+    <span data-tip={closesTab ? t.sleepCloseIn(sec) : t.sleepIn(sec)} className="inline-flex items-center gap-0.5 text-[10px] font-medium text-primary tabular-nums">
       <svg width="14" height="14" viewBox="0 0 16 16" className={cn(sec <= 5 && 'animate-pulse')}>
         <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeOpacity=".2" strokeWidth="2" />
         <circle
@@ -167,7 +167,7 @@ export function EntryRow({
       onAuxClick={(ev) => {
         if (ev.button === 1) {
           ev.preventDefault();
-          p.onAction(temp ? 'remove' : open ? 'close' : 'remove', e);
+          p.onAction(open ? 'close' : 'remove', e);
         }
       }}
       onContextMenu={(ev) => {
@@ -194,7 +194,7 @@ export function EntryRow({
         {e.title || e.url}
       </span>
       <span className="flex shrink-0 items-center gap-1 text-muted-foreground group-hover/e:hidden">
-        {soon !== undefined && <SleepCountdown ms={soon} />}
+        {soon !== undefined && <SleepCountdown ms={soon} closesTab={p.sleepClosesTab} />}
         {e.audible && <Volume2 size={12} />}
         {e.keepAlive && <Zap size={12} className="text-warning" />}
         {e.discardMinutes != null && (
@@ -215,7 +215,7 @@ export function EntryRow({
             <Pin />
           </IconButton>
         )}
-        {!temp && open && (
+        {open && (
           <IconButton label={t.close} onClick={() => p.onAction('close', e)}>
             <Power />
           </IconButton>

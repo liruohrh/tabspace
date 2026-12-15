@@ -12,10 +12,10 @@ tabspace takes over Chrome tab management with a side panel. Once installed, you
 | **Sleep** | The tab still exists but uses no memory (moon icon, translucent). Click it to reload. |
 | **Space** | An independent work context, such as Work, Personal, or Study. Each Space has its own groups and entries. |
 | **Group** | A folder inside a Space for organizing entries (groups cannot nest). |
-| **Temp** | Every Space has one. New tabs go here first and **disappear when closed**, which suits one-off search pages. |
+| **Temp** | Every Space has one. New tabs go here first; closing a tab keeps its entry by default (this can be changed to remove on close in Settings), which suits one-off search pages. |
 | **Default** | Every Space has one. A temp page clicked 📌 **Keep** moves into a group, so its entry remains after closing. |
 
-In one sentence: **things in Temp are gone when closed; things in groups stay.** Click 📌 to keep what you want to retain.
+In one sentence: **closing only releases the tab; entries stay.** Temp can be set to remove on close; click 📌 to move a temp page into a group.
 
 ## 2. Interface
 
@@ -48,11 +48,11 @@ The ≡ menu can also switch temporarily: Open as pinned tab or Open in side pan
 - The active tab is highlighted with an accent bar on the left.
 - Tabs **about to sleep automatically** (within 30 s) show a shrinking ring and remaining seconds on the right; the last 5 seconds flash.
 - Small marks on entries: ⚡ kept alive, 🌙 sleeping, 🔊 playing audio, "Other window" = open in another Chrome window.
-- Hovering an entry reveals buttons: 📌 Keep (Temp), ⏻ Close, 🗑 / ✕ Remove.
+- Hovering an entry reveals buttons: 📌 Keep (Temp), ⏻ Close, 🗑 / ✕ Remove. Whether closing a Temp tab keeps its entry is decided by Settings → Tab behavior → Close Temp tabs (kept by default).
 - Hovering a group header shows common actions as icons, with descriptions on hover, without opening More:
   - All groups: + new tab in this group, ⚡ keep alive;
-  - Temp: move all to Default, move all to new group, 🗑 clear Temp;
-  - Default and regular groups: ▶ open all, ⏻ close whole group;
+  - All groups: ▶ open all, ⏻ close whole group;
+  - Temp also has: move all to Default, move all to new group, 🗑 clear Temp;
   - Regular groups: ✎ edit group, 🗑 delete group.
   Right-clicking a group header shows the same full menu.
 - The ⇕ button to the right of the search box expands/collapses everything. Groups are expanded by default. The crosshair button next to it is Locate current tab (also in the ≡ menu); it switches to the Space of the current tab, expands its group, and scrolls to it. A normal Space switch returns the list to the top and does not auto-scroll to the target Space's current tab; use Locate to find the current tab.
@@ -82,7 +82,7 @@ There are four color themes, each with light and dark variants: **Indigo** (defa
 | Edit / move group | Right-click group → Edit group… (or ✎ on hover): change name, icon, color; regular groups can also choose another Space under Space, moving the whole group and its entries (saving the dialog confirms it), and the move can be undone. Temp and Default are fixed in the current Space and cannot move. You can also drag a group to another group / Space (see below). |
 | Tidy the whole Temp | Move all to Default on the Temp header, or Move all to new group… (enter a name; creates a group and places all temp pages in it). |
 | Keep a temp page | Click 📌, or press `Alt+Shift+K` to keep the current tab. By default it enters its source group (where the opening page lived); with no source it goes to Default. |
-| Close (keep entry) | Click ⏻ or middle-click an entry. |
+| Close (keep entry) | Click ⏻, or middle-click an entry; Temp entries are kept by default too and can be set to remove instead. |
 | Remove | Click 🗑 / ✕, or select and press `Delete`. An Undo toast appears at the bottom. |
 | Undo move / merge / convert / sort | Moving entries, merging groups, moving groups, converting a Space, tidying Temp (move all to Default / new group), and reordering groups / entries / Spaces all show Undo in the toast; cross-Space actions also show Go there when the current view is not in the target Space. Undoing a conversion deletes groups / Spaces created by it (including a newly created target Space) and restores the source Space, its groups / entries, and window views. |
 | Recover removed entries | ≡ menu → Recently removed → Restore. |
@@ -134,8 +134,9 @@ Entries in the current Space, open entries, and recently used entries appear fir
 
 ## 6. Memory: sleep, auto-close, keep alive
 
-- **Auto-sleep**: tabs idle longer than the set time (default 30 minutes) sleep, freeing memory; entries and tabs remain.
-- **Auto-close**: after longer idle time (default 12 hours), tabs really close: group entries become Closed, Temp entries are removed (restorable from Recently removed).
+- **Auto-sleep**: tabs idle longer than the set time (default 30 minutes) sleep, freeing memory; entries and tabs remain. In Settings → When auto-sleep is due, you can switch to **Close tab (keep entry)**; by default it only sleeps. Set the time to 0 to turn off auto-sleep.
+- **Close tab when auto-sleep is due**: applies only to auto-sleep (global, group, or per-entry times); Sleep now and Open all / restore-asleep still only sleep the tab.
+- **Auto-close**: after longer idle time (default 12 hours), tabs really close: group entries become Closed, Temp entries are removed (restorable from Recently removed). Set the time to 0 to turn off auto-close.
 - **Never reclaimed**: the active tab, tabs playing audio, Chrome-pinned tabs, and anything **kept alive**. Non-web tabs such as about: and chrome:// never sleep.
 - **Keep alive** can be set at four levels, any of which suffices: entry (right-click → Keep alive), domain (right-click → Keep this domain alive, or a rule in Settings), group (group ⋯ → Keep alive), Space (right-click Space icon → Keep alive).
 - **Custom sleep time**: right-click an entry or group → Sleep time, choose 5 minutes to 2 hours or a custom value, or revert to Follow parent. Precedence is entry → group → global; an explicit time still applies even if global auto-sleep is off (kept-alive items still do not sleep). Entries and groups with a custom time show a small alarm icon; hover for the exact time. Right-click a multi-selection to set several entries at once.
@@ -150,7 +151,7 @@ To see why a tab is not sleeping and when it will: ≡ menu → Logs & debug →
 
 | What you did | Result (changeable in Settings) |
 |---|---|
-| `Ctrl+W` / native tab × / page closes itself | Group entry → closed (kept); Temp entry → removed |
+| `Ctrl+W` / native tab × / page closes itself | Group entry → closed (kept); Temp entry → closed (kept by default; can be set to remove) |
 | Close the whole window | Same as above |
 | `Ctrl+Shift+T` reopen a just-closed tab (within 10 minutes) | Matches back to the original entry; no duplicate is created |
 | Restart Chrome | Group entries that were open before closing can be restored automatically (see "When reopening the browser" below); tabs restored by Chrome are matched back to entries by URL, and unmatched ones go to Temp |
@@ -205,7 +206,7 @@ When opening a URL that already exists:
 | `↑` `↓` `Enter` `Esc` | Select / open / clear search results | Side panel |
 | `Delete` | Remove selected entries | Side panel |
 | `Esc` | Clear selection | Side panel |
-| Middle-click an entry | Close (remove for Temp entries) | Side panel |
+| Middle-click an entry | Close (Temp entries follow the keep/remove setting; kept by default) | Side panel |
 
 Global shortcuts can be changed at `chrome://extensions/shortcuts`.
 
@@ -213,7 +214,7 @@ Global shortcuts can be changed at `chrome://extensions/shortcuts`.
 
 **Chrome's top tab strip is still there?** The extension cannot hide it; just ignore it. With "Close old tabs when switching Spaces" on, it only contains the current Space's tabs.
 
-**Where did a page I closed go?** Group entries: still in place, dimmed, click to reopen. Temp entries: ≡ → Recently removed (kept 30 days by default).
+**Where did a page I closed go?** If its entry was kept, it stays in place, dimmed, and reopens on click. Temp entries that were set to remove on close, removed manually, or auto-closed can be found in ≡ → Recently removed (kept 30 days by default).
 
 **Why is a tab not sleeping?** See Logs & debug → Sleep status; it states the reason (active, playing audio, kept alive, non-web…) and remaining time.
 

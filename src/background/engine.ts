@@ -15,7 +15,7 @@ import {
   sortEntries,
   sortGroups,
 } from '../core/order';
-import { type ReclaimExplain, type ReclaimInput, canDiscard, explainReclaim, externalCloseAction, isTrivialUrl, keepTargetGroup, urlKey } from '../core/policy';
+import { type ReclaimExplain, type ReclaimInput, autoCloseOn, autoDiscardOn, canDiscard, explainReclaim, externalCloseAction, isTrivialUrl, keepTargetGroup, urlKey } from '../core/policy';
 import { type Candidate, inferWindowSpace, matchTabs } from '../core/reconcile';
 import type { DuplicateScope, Settings } from '../core/settings';
 import type { UndoPatch } from '../core/undo';
@@ -1055,32 +1055,47 @@ export class Engine {
       const stale = await this.db.entries.filter((e) => !!e.restoreHint && e.restoreHint.until < now0).toArray();
       if (stale.length) await this.db.entries.bulkUpdate(stale.map((e) => ({ key: e.id, changes: { restoreHint: null } })));
     }
-    if (!s0.autoDiscard.enabled && !s0.autoClose.enabled) {
+    const { items, s, now } = await this.reclaimInputs();
+    // 全局都关、也没有任何分组 / 条目单独设了休眠时间时，才整体跳过；
+    // 单独设置的休眠时间即使全局关闭也要继续生效（见 effectiveDiscardMinutes）。
+    const customSleep = items.some((i) => (i.entry.discardMinutes ?? i.group?.discardMinutes ?? 0) > 0);
+    if (!autoDiscardOn(s) && !autoCloseOn(s) && !customSleep) {
       if (opts.manual) await this.log('info', 'reclaim', t.engineLogs.reclaimDisabled);
       return;
     }
-    const { items, s, now } = await this.reclaimInputs();
     const ex = explainReclaim(items, s, now);
     const byId = new Map(items.map((i) => [i.entry.id, i.entry]));
     const mins = (ms: number) => Math.round(ms / 60000);
+    const sleepClosesTab = s.autoDiscard.action === 'close';
     let discarded = 0;
+    let sleepClosed = 0;
     for (const x of ex.filter((x) => x.action === 'discard')) {
       const e = byId.get(x.entryId)!;
-      if (await this.discardTab(e.tabId, label(e), t.engineLogs.whyIdle(mins(x.idleMs)))) discarded++;
+      const why = t.engineLogs.whyIdle(mins(x.idleMs));
+      if (sleepClosesTab) {
+        await this.log('info', 'reclaim', t.engineLogs.sleepClosed(label(e), why));
+        await this.closeTabsKeepEntries([e]);
+        sleepClosed++;
+      } else if (await this.discardTab(e.tabId, label(e), why)) {
+        discarded++;
+      }
     }
     const closeIds = ex.filter((x) => x.action === 'close').map((x) => x.entryId);
     if (closeIds.length) {
       const close = closeIds.map((id) => byId.get(id)!);
       for (const e of close) await this.log('info', 'reclaim', t.engineLogs.autoClosed(label(e), mins(ex.find((x) => x.entryId === e.id)!.idleMs)));
-      await this.closeEntriesInternal(close, 'auto');
+      // 自动关闭是清理：临时区条目始终移除（手动关闭的设置只影响手动 / 插件外关闭）
+      await this.closeEntriesInternal(close, 'auto', { temp: 'remove' });
     }
     const waiting = ex.filter((x) => x.action === 'none' && x.discardInMs !== null && x.discardInMs > 0);
     const next = waiting.sort((a, b) => a.discardInMs! - b.discardInMs!)[0];
     await this.log(
       opts.manual ? 'info' : 'debug',
       'reclaim',
-      t.engineLogs.reclaimCheck(ex.length, discarded, closeIds.length) +
-        (next ? t.engineLogs.reclaimNext(Math.max(1, mins(next.discardInMs!)), label(byId.get(next.entryId)!)) : ''),
+      t.engineLogs.reclaimCheck(ex.length, discarded, closeIds.length + sleepClosed) +
+        (next
+          ? (sleepClosesTab ? t.engineLogs.reclaimNextClose : t.engineLogs.reclaimNext)(Math.max(1, mins(next.discardInMs!)), label(byId.get(next.entryId)!))
+          : ''),
     );
   }
 
@@ -1159,17 +1174,32 @@ export class Engine {
     }
   }
 
-  private async closeEntriesInternal(entries: Entry[], reason: RemoveReason) {
+  /**
+   * 关闭标签。分组条目只释放真实标签；临时区条目按设置保留或移除（默认保留）。
+   * opts.temp='remove' 用于自动关闭：临时条目始终移除，不受手动关闭设置影响。
+   */
+  private async closeEntriesInternal(entries: Entry[], reason: RemoveReason, opts: { temp?: 'setting' | 'remove' } = {}) {
     const open = entries.filter(isOpen);
+    const s = await this.getSettings();
     const groups = new Map((await this.db.groups.bulkGet([...new Set(open.map((e) => e.groupId))])).filter(Boolean).map((g) => [g!.id, g!]));
     const temp = open.filter((e) => groups.get(e.groupId)?.kind === 'temp');
     const grouped = open.filter((e) => groups.get(e.groupId)?.kind !== 'temp');
-    await this.unbind(grouped);
-    await this.removeEntryRows(temp, reason);
+    const tempAction = opts.temp === 'remove' ? 'remove' : s.externalCloseTemp;
+    const tempKeep = tempAction === 'close' ? temp : [];
+    const tempRemove = tempAction === 'remove' ? temp : [];
+    await this.unbind([...grouped, ...tempKeep]);
+    await this.removeEntryRows(tempRemove, reason);
     await this.closeTabs(open.map((e) => e.tabId));
   }
 
-  /** 关闭：分组条目只释放真实标签；临时区条目关闭即移除 */
+  /** 关闭标签页但保留条目（自动休眠选择「关闭标签页」时使用） */
+  private async closeTabsKeepEntries(entries: Entry[]) {
+    const open = entries.filter(isOpen);
+    await this.unbind(open);
+    await this.closeTabs(open.map((e) => e.tabId));
+  }
+
+  /** 关闭：分组条目只释放真实标签；临时区条目按设置保留（默认）或移除 */
   async closeEntries(ids: string[]) {
     const entries = (await this.db.entries.bulkGet(ids)).filter((e): e is Entry => !!e);
     await this.closeEntriesInternal(entries, 'user');

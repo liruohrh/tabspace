@@ -17,7 +17,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { db } from '@/core/db';
 import { type CommandResult, call } from '@/core/messages';
 import type { LogCat, LogEntry, LogLevel } from '@/core/model';
-import { canDiscard } from '@/core/policy';
+import { autoCloseOn, autoDiscardOn, canDiscard } from '@/core/policy';
 import { saveSettings } from '@/core/settings';
 import { useSettings } from '@/hooks/useSettings';
 import { getLocale, t, useLanguage } from '@/i18n';
@@ -41,7 +41,7 @@ function dur(ms: number) {
   return h < 24 ? t.logsPage.duration.hours(h, m % 60) : t.logsPage.duration.days(Math.floor(h / 24), h % 24);
 }
 
-function nextStep(x: Status): { text: string; tone: 'muted' | 'soon' | 'skip' } {
+function nextStep(x: Status, closeOnSleep: boolean): { text: string; tone: 'muted' | 'soon' | 'skip' } {
   const n = t.logsPage.nextStep;
   switch (x.reason) {
     case 'active':
@@ -59,10 +59,10 @@ function nextStep(x: Status): { text: string; tone: 'muted' | 'soon' | 'skip' } 
     case 'discarded':
       return { text: n.discarded(x.closeInMs !== null ? dur(x.closeInMs) : null), tone: 'muted' };
     case 'due':
-      return { text: x.action === 'close' ? n.dueClose : n.dueDiscard, tone: 'soon' };
+      return { text: x.action === 'close' ? n.dueClose : closeOnSleep ? n.dueSleepClose : n.dueDiscard, tone: 'soon' };
     default: {
       const parts = [];
-      if (x.discardInMs !== null) parts.push(n.sleepIn(dur(x.discardInMs)));
+      if (x.discardInMs !== null) parts.push(closeOnSleep ? n.sleepCloseIn(dur(x.discardInMs)) : n.sleepIn(dur(x.discardInMs)));
       if (x.closeInMs !== null) parts.push(n.closeIn(dur(x.closeInMs)));
       return { text: parts.join(n.listSeparator) || '—', tone: x.discardInMs !== null && x.discardInMs < 5 * 60000 ? 'soon' : 'muted' };
     }
@@ -241,9 +241,15 @@ export function Logs() {
                   <Metric label={L.metrics.sleeping} value={counts.sleeping} tone="text-info" />
                   <Metric label={L.metrics.exempt} value={counts.exempt} tone="text-success" />
                   <div className="flex flex-col gap-0.5 text-xs text-muted-foreground">
-                    <span>{s.autoDiscard.enabled ? L.auto.discardOn(s.autoDiscard.minutes) : L.auto.discardOff}</span>
                     <span>
-                      {s.autoClose.enabled ? L.auto.closeOn(s.autoClose.hours) : L.auto.closeOff}
+                      {autoDiscardOn(s)
+                        ? s.autoDiscard.action === 'close'
+                          ? L.auto.discardOnClose(s.autoDiscard.minutes)
+                          : L.auto.discardOn(s.autoDiscard.minutes)
+                        : L.auto.discardOff}
+                    </span>
+                    <span>
+                      {autoCloseOn(s) ? L.auto.closeOn(s.autoClose.hours) : L.auto.closeOff}
                       {L.auto.everyMinute}
                     </span>
                   </div>
@@ -286,7 +292,7 @@ export function Logs() {
                         .slice()
                         .sort((a, b) => Number(a.discarded) - Number(b.discarded) || (a.discardInMs ?? 9e15) - (b.discardInMs ?? 9e15))
                         .map((x) => {
-                          const n = nextStep(x);
+                          const n = nextStep(x, s.autoDiscard.action === 'close');
                           return (
                             <TableRow key={x.entryId}>
                               <TableCell className="max-w-0 px-4">

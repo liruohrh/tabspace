@@ -1656,12 +1656,12 @@ try {
       ['合并测试', '跨组目标'].every((n) => spaceNames.includes(n)) && (await panel.getByText('页面 x2', { exact: true }).isVisible()),
       `拖拽数据就绪：Space ${spaceNames.join(' / ')}；合并测试里有甲/乙/丙/丁/搬走/虚拟组`,
     );
-    // 临时区条目的右键菜单有「留下」，没有「关闭」（k2 留在合并测试的临时区）
+    // 临时区条目的右键菜单有「留下」和「关闭」（k2 留在合并测试的临时区）
     await openEntryMenu('页面 k2');
     const tempMenu = (await menu().locator('[role="menuitem"], [role="menuitemcheckbox"]').allInnerTexts()).map((s) => s.replace(/\s+/g, ' ').trim());
     check(
-      tempMenu[0].startsWith('打开') && tempMenu[1].startsWith('留下') && tempMenu[2].startsWith('编辑条目…') && !tempMenu.some((t) => t.startsWith('关闭')),
-      `临时区条目右键菜单第 2 项是「留下」、没有「关闭」：${tempMenu.slice(0, 5).join(' / ')}`,
+      tempMenu[0].startsWith('打开') && tempMenu[1].startsWith('留下') && tempMenu[2].startsWith('编辑条目…') && tempMenu.some((t) => t.startsWith('关闭')),
+      `临时区条目右键菜单有「留下」和「关闭」：${tempMenu.slice(0, 5).join(' / ')}`,
     );
     await closeMenu();
     await sleep(250);
@@ -2313,6 +2313,9 @@ try {
       '其他首次询问项也按分类放进「标签行为」',
     );
     check((await opt.getByText('首次询问的选择').count()) === 0, '设置页没有单独的「首次询问的选择」分区');
+    check(tabsText.includes('关闭临时区的标签'), '设置页可设置关闭临时区标签时保留或移除条目');
+    const sleepActionRow = opt.locator('#reclaim div.items-start').filter({ hasText: '自动休眠到期时' }).first();
+    check(await sleepActionRow.isVisible(), '设置页可选择自动休眠到期时只休眠还是关闭标签页');
     const dupRow = tabsCard.locator('div.items-start').filter({ hasText: '打开已存在的网址时' }).first();
     await dupRow.getByRole('combobox').click();
     const dupOpts = await opt.getByRole('option').allInnerTexts();

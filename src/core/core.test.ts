@@ -36,6 +36,13 @@ describe('settings', () => {
     expect(s.linkOpenTarget).toBeUndefined();
     expect(s.duplicateAction).toBeUndefined();
     expect(s.autoDiscard).toEqual(DEFAULT_SETTINGS.autoDiscard);
+    expect(s.autoDiscard.action).toBe('discard');
+    expect(s.externalCloseTemp).toBe('close');
+  });
+  it('自动休眠动作做合法化', () => {
+    const s = normalizeSettings({ autoDiscard: { enabled: true, minutes: 0, action: 'nope' } });
+    expect(s.autoDiscard).toEqual({ enabled: true, minutes: 0, action: 'discard' });
+    expect(normalizeSettings({ autoDiscard: { enabled: true, minutes: -5, action: 'close' } }).autoDiscard).toMatchObject({ minutes: 30, action: 'close' });
   });
   it('导入的值被保留，嵌套对象做合并', () => {
     const s = normalizeSettings({ spaceSwitchMode: 'close', autoClose: { hours: 3 } });
@@ -148,6 +155,15 @@ describe('policy', () => {
     expect(isKeepAlive(e, undefined, undefined, ['x.com'])).toBe(true);
     expect(isKeepAlive(e, undefined, undefined, [])).toBe(false);
   });
+  it('自动休眠时间 0：即使开关打开也视为关闭；单独设置的休眠时间仍生效', () => {
+    const now = 1_000_000_000;
+    const tab = { active: false, audible: false, discarded: false, pinned: false };
+    const zero = normalizeSettings({ autoDiscard: { enabled: true, minutes: 0, action: 'discard' }, autoClose: { enabled: true, hours: 0 } });
+    const e = entry({ id: 'a', tabId: 1, url: 'https://x.com', lastActiveAt: now - 60 * 60_000 });
+    expect(explainReclaim([{ entry: e, group: undefined, space: undefined, tab }], zero, now)[0]).toMatchObject({ action: 'none', reason: 'disabled' });
+    const own = entry({ ...e, discardMinutes: 5 });
+    expect(explainReclaim([{ entry: own, group: undefined, space: undefined, tab }], zero, now)[0].action).toBe('discard');
+  });
   it('回收：激活/发声/固定跳过', () => {
     const tab = { active: false, audible: false, discarded: false, pinned: false };
     const plan = planReclaim(
@@ -230,7 +246,7 @@ describe('search', () => {
 });
 
 describe('sleepCountdowns', () => {
-  const s = normalizeSettings({ autoDiscard: { enabled: true, minutes: 10 }, autoClose: { enabled: false, hours: 12 } });
+  const s = normalizeSettings({ autoDiscard: { enabled: true, minutes: 10, action: 'discard' }, autoClose: { enabled: false, hours: 12 } });
   const tab = { active: false, audible: false, discarded: false, pinned: false };
   const now = 1_000_000_000;
   const item = (id: string, idleMs: number, extra: Partial<typeof tab> = {}) => ({
@@ -256,14 +272,15 @@ describe('sleepCountdowns', () => {
     expect(sleepCountdowns([item('a', idle, { active: true })], s, now, now + 5_000).size).toBe(0);
     expect(sleepCountdowns([item('a', idle, { audible: true })], s, now, now + 5_000).size).toBe(0);
     expect(sleepCountdowns([{ ...item('a', idle), entry: entry({ id: 'a', tabId: 1, url: 'about:blank', lastActiveAt: now - idle }) }], s, now, now + 5_000).size).toBe(0);
-    expect(sleepCountdowns([item('a', idle)], { ...s, autoDiscard: { enabled: false, minutes: 10 } }, now, now + 5_000).size).toBe(0);
+    expect(sleepCountdowns([item('a', idle)], { ...s, autoDiscard: { enabled: false, minutes: 10, action: 'discard' } }, now, now + 5_000).size).toBe(0);
+    expect(sleepCountdowns([item('a', idle)], { ...s, autoDiscard: { enabled: true, minutes: 0, action: 'discard' } }, now, now + 5_000).size).toBe(0);
     expect(sleepCountdowns([item('a', idle)], s, now, now + 5_000).get('a')).toBe(5_000);
   });
 });
 
 describe('单独的休眠时间', () => {
-  const on = normalizeSettings({ autoDiscard: { enabled: true, minutes: 30 } });
-  const off = normalizeSettings({ autoDiscard: { enabled: false, minutes: 30 }, autoClose: { enabled: false, hours: 12 } });
+  const on = normalizeSettings({ autoDiscard: { enabled: true, minutes: 30, action: 'discard' } });
+  const off = normalizeSettings({ autoDiscard: { enabled: false, minutes: 30, action: 'discard' }, autoClose: { enabled: false, hours: 12 } });
   it('条目 → 分组 → 全局', () => {
     expect(effectiveDiscardMinutes({}, undefined, on)).toBe(30);
     expect(effectiveDiscardMinutes({}, { discardMinutes: 10 }, on)).toBe(10);

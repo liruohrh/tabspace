@@ -19,7 +19,7 @@ import { db } from '@/core/db';
 import { type LinkImportData, parseOneTabHtml } from '@/core/linkImport';
 import { sortSpaces } from '@/core/order';
 import { call } from '@/core/messages';
-import { type FirstAskKey, type Settings, type SortMode, loadSettings, replaceSettings, saveSettings } from '@/core/settings';
+import { DEFAULT_SETTINGS, type FirstAskKey, type Settings, type SortMode, loadSettings, replaceSettings, saveSettings } from '@/core/settings';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useSettings } from '@/hooks/useSettings';
 import { type ScrollSpy, createScrollSpy } from '@/lib/scroll-spy';
@@ -371,14 +371,14 @@ export function Options() {
                 onChange={(v) => set({ externalCloseGrouped: v ?? 'close' })}
               />
             </SettingRow>
-            <SettingRow label={t.options.externalCloseTempLabel}>
+            <SettingRow label={t.options.externalCloseTempLabel} hint={t.options.externalCloseTempHint}>
               <ChoiceSelect
                 value={s.externalCloseTemp}
                 options={[
                   ['remove', t.options.removeEntry],
                   ['close', t.options.closeKeepEntry],
                 ]}
-                onChange={(v) => set({ externalCloseTemp: v ?? 'remove' })}
+                onChange={(v) => set({ externalCloseTemp: v ?? 'close' })}
               />
             </SettingRow>
             <SettingRow label={t.options.crossWindowLabel}>
@@ -446,12 +446,54 @@ export function Options() {
 
           <Section id="reclaim">
             <SettingRow label={t.options.autoDiscardLabel} hint={t.options.autoDiscardHint}>
-              <NumberField value={s.autoDiscard.minutes} suffix={t.options.minutesSuffix} onChange={(m) => set({ autoDiscard: { ...s.autoDiscard, minutes: m } })} />
-              <Switch checked={s.autoDiscard.enabled} onCheckedChange={(v) => set({ autoDiscard: { ...s.autoDiscard, enabled: v } })} />
+              <NumberField
+                value={s.autoDiscard.minutes}
+                min={0}
+                suffix={t.options.minutesSuffix}
+                onChange={(m) => set({ autoDiscard: { ...s.autoDiscard, minutes: m, enabled: m > 0 } })}
+              />
+              <Switch
+                checked={s.autoDiscard.enabled && s.autoDiscard.minutes > 0}
+                onCheckedChange={(v) =>
+                  set({
+                    autoDiscard: {
+                      ...s.autoDiscard,
+                      enabled: v,
+                      minutes: v && s.autoDiscard.minutes <= 0 ? DEFAULT_SETTINGS.autoDiscard.minutes : s.autoDiscard.minutes,
+                    },
+                  })
+                }
+              />
+            </SettingRow>
+            <SettingRow label={t.options.autoDiscardActionLabel} hint={t.options.autoDiscardActionHint}>
+              <ChoiceSelect
+                value={s.autoDiscard.action}
+                options={[
+                  ['discard', t.options.autoDiscardActionDiscard],
+                  ['close', t.options.autoDiscardActionClose],
+                ]}
+                onChange={(v) => set({ autoDiscard: { ...s.autoDiscard, action: v ?? 'discard' } })}
+              />
             </SettingRow>
             <SettingRow label={t.options.autoCloseLabel} hint={t.options.autoCloseHint}>
-              <NumberField value={s.autoClose.hours} suffix={t.options.hoursSuffix} onChange={(h) => set({ autoClose: { ...s.autoClose, hours: h } })} />
-              <Switch checked={s.autoClose.enabled} onCheckedChange={(v) => set({ autoClose: { ...s.autoClose, enabled: v } })} />
+              <NumberField
+                value={s.autoClose.hours}
+                min={0}
+                suffix={t.options.hoursSuffix}
+                onChange={(h) => set({ autoClose: { ...s.autoClose, hours: h, enabled: h > 0 } })}
+              />
+              <Switch
+                checked={s.autoClose.enabled && s.autoClose.hours > 0}
+                onCheckedChange={(v) =>
+                  set({
+                    autoClose: {
+                      ...s.autoClose,
+                      enabled: v,
+                      hours: v && s.autoClose.hours <= 0 ? DEFAULT_SETTINGS.autoClose.hours : s.autoClose.hours,
+                    },
+                  })
+                }
+              />
             </SettingRow>
             <SettingRow label={t.options.purgeLabel}>
               <NumberField value={s.purgeRemoved.days} suffix={t.options.daysSuffix} onChange={(d) => set({ purgeRemoved: { ...s.purgeRemoved, days: d } })} />

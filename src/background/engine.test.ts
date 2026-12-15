@@ -57,15 +57,15 @@ describe('首次安装', () => {
 });
 
 describe('关闭 ≠ 移除', () => {
-  async function setup() {
+  async function setup(settings: Partial<Settings> = {}) {
     const fake = new FakeChrome();
     fake.seedTab(1, 'https://kept.com', { active: true });
-    const h = await installed({ chrome: fake });
+    const h = await installed({ chrome: fake, settings });
     await h.cmd(() => h.engine.boot('install'));
     return h;
   }
 
-  it('Ctrl+T 新开的标签进临时区；在原生栏关闭临时标签 → 移除（进最近移除）', async () => {
+  it('Ctrl+T 新开的标签进临时区；在原生栏关闭临时标签 → 默认关闭（保留条目）', async () => {
     const h = await setup();
     const t = await h.fake.userOpen(1, 'https://temp.com');
     await h.settle();
@@ -73,8 +73,38 @@ describe('关闭 ≠ 移除', () => {
     expect((await h.db.groups.get(e.groupId))!.kind).toBe('temp');
     h.fake.closeTab(t.id!, false);
     await h.settle();
+    const after = (await h.db.entries.get(e.id))!;
+    expect(after.tabId).toBe(NO_TAB);
+    expect(await h.db.removed.get(e.id)).toBeUndefined();
+  });
+
+  it('临时区关闭设为移除时：原生栏关闭临时标签 → 移除', async () => {
+    const h = await setup({ externalCloseTemp: 'remove' });
+    const t = await h.fake.userOpen(1, 'https://temp.com');
+    await h.settle();
+    const e = (await h.entryByUrl('https://temp.com'))!;
+    h.fake.closeTab(t.id!, false);
+    await h.settle();
     expect(await h.entryByUrl('https://temp.com')).toBeUndefined();
     expect((await h.db.removed.get(e.id))!.reason).toBe('external');
+  });
+
+  it('插件内关闭临时条目：默认保留，设为移除时删除', async () => {
+    const keep = await setup();
+    await keep.fake.userOpen(1, 'https://temp.com');
+    await keep.settle();
+    const e1 = (await keep.entryByUrl('https://temp.com'))!;
+    await keep.cmd(() => keep.engine.closeEntries([e1.id]));
+    expect((await keep.db.entries.get(e1.id))!.tabId).toBe(NO_TAB);
+    expect(await keep.db.removed.get(e1.id)).toBeUndefined();
+
+    const remove = await setup({ externalCloseTemp: 'remove' });
+    await remove.fake.userOpen(1, 'https://temp.com');
+    await remove.settle();
+    const e2 = (await remove.entryByUrl('https://temp.com'))!;
+    await remove.cmd(() => remove.engine.closeEntries([e2.id]));
+    expect(await remove.db.entries.get(e2.id)).toBeUndefined();
+    expect((await remove.db.removed.get(e2.id))!.reason).toBe('user');
   });
 
   it('在原生栏关闭分组标签 → 条目保留为已关闭', async () => {
@@ -332,6 +362,51 @@ describe('Chrome 重启', () => {
 });
 
 describe('自动回收与保活', () => {
+  it('自动休眠选择关闭标签页：释放标签但保留条目（临时区也不移除），不计入自动关闭', async () => {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'https://active.com', { active: true });
+    fake.seedTab(1, 'https://idle.com');
+    const h = await installed({
+      chrome: fake,
+      settings: { autoDiscard: { enabled: true, minutes: 10, action: 'close' }, autoClose: { enabled: true, hours: 2 } },
+    });
+    await h.cmd(() => h.engine.boot('install'));
+    const active = (await h.entryByUrl('https://active.com'))!;
+    await h.fake.userOpen(1, 'https://temp.com');
+    await h.settle();
+    const temp = (await h.entryByUrl('https://temp.com'))!;
+    fake.activate(active.tabId);
+    fake.clock.now += 11 * 60_000;
+    await h.cmd(() => h.engine.reclaimTick());
+    expect((await h.entryByUrl('https://idle.com'))!.tabId).toBe(NO_TAB);
+    expect((await h.entryByUrl('https://idle.com'))!.discarded).toBe(false);
+    expect((await h.entryByUrl('https://temp.com'))!.tabId).toBe(NO_TAB);
+    expect(await h.db.entries.get(temp.id)).toBeTruthy();
+    expect(await h.db.removed.get(temp.id)).toBeUndefined();
+    expect(h.fake.urls(1)).not.toContain('https://idle.com');
+    expect(h.fake.urls(1)).not.toContain('https://temp.com');
+    const logs = await h.db.logs.toArray();
+    expect(logs.some((l) => l.msg.startsWith('自动休眠（关闭标签页）：') && l.msg.includes('idle.com'))).toBe(true);
+  });
+
+  it('自动休眠 / 自动关闭时间设为 0：都不自动回收；单独设置的休眠时间仍生效', async () => {
+    const fake = new FakeChrome();
+    fake.seedTab(1, 'https://active.com', { active: true });
+    fake.seedTab(1, 'https://idle.com');
+    fake.seedTab(1, 'https://own.com');
+    const h = await installed({
+      chrome: fake,
+      settings: { autoDiscard: { enabled: true, minutes: 0, action: 'discard' }, autoClose: { enabled: true, hours: 0 } },
+    });
+    await h.cmd(() => h.engine.boot('install'));
+    const own = (await h.entryByUrl('https://own.com'))!;
+    await h.db.entries.update(own.id, { discardMinutes: 5 });
+    fake.clock.now += 10 * 60_000;
+    await h.cmd(() => h.engine.reclaimTick());
+    expect((await h.entryByUrl('https://idle.com'))!.discarded).toBe(false);
+    expect((await h.entryByUrl('https://own.com'))!.discarded).toBe(true);
+  });
+
   it('闲置超时先休眠后关闭；保活跳过', async () => {
     const fake = new FakeChrome();
     fake.seedTab(1, 'https://active.com', { active: true });
@@ -339,7 +414,7 @@ describe('自动回收与保活', () => {
     fake.seedTab(1, 'https://music.example.com');
     const h = await installed({
       chrome: fake,
-      settings: { keepAliveRules: ['example.com'], autoDiscard: { enabled: true, minutes: 10 }, autoClose: { enabled: true, hours: 2 } },
+      settings: { keepAliveRules: ['example.com'], autoDiscard: { enabled: true, minutes: 10, action: 'discard' }, autoClose: { enabled: true, hours: 2 } },
     });
     await h.cmd(() => h.engine.boot('install'));
     fake.clock.now += 11 * 60_000;
@@ -651,7 +726,7 @@ describe('日志与调试', () => {
     fake.seedTab(1, 'chrome://newtab/');
     const h = await installed({
       chrome: fake,
-      settings: { keepAliveRules: ['example.com'], autoDiscard: { enabled: true, minutes: 10 }, autoClose: { enabled: true, hours: 2 } },
+      settings: { keepAliveRules: ['example.com'], autoDiscard: { enabled: true, minutes: 10, action: 'discard' }, autoClose: { enabled: true, hours: 2 } },
     });
     await h.cmd(() => h.engine.boot('install'));
     return h;

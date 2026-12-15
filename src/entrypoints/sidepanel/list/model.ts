@@ -30,6 +30,8 @@ export interface EntryListProps {
   tempTotal?: number;
   /** 即将（30 秒内）被自动休眠的条目 → 剩余毫秒 */
   sleepSoon: Map<string, number>;
+  /** 自动休眠到期时是否关闭标签页（用于倒计时文案） */
+  sleepClosesTab: boolean;
   onEntryClick(e: React.MouseEvent, entry: Entry, visibleEntryIds: string[]): void;
   onEntryMenu(e: React.MouseEvent, entry: Entry): void;
   onGroupMenu(e: React.MouseEvent, group: Group): void;

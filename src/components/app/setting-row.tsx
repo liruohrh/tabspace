@@ -48,15 +48,18 @@ export function ChoiceSelect<T extends string>({
   );
 }
 
-/** 正整数输入 + 单位 */
-export function NumberField({ value, onChange, suffix }: { value: number; onChange(v: number): void; suffix: string }) {
+/** 非负整数输入 + 单位（默认最小 1；min=0 时 0 表示关闭） */
+export function NumberField({ value, onChange, suffix, min = 1 }: { value: number; onChange(v: number): void; suffix: string; min?: number }) {
   return (
     <span className="inline-flex items-center gap-1.5 text-[13px] text-muted-foreground">
       <Input
         type="number"
-        min={1}
+        min={min}
         value={value}
-        onChange={(e) => onChange(Math.max(1, Math.round(Number(e.target.value) || 1)))}
+        onChange={(e) => {
+          const n = Number(e.target.value);
+          onChange(Math.max(min, Number.isFinite(n) ? Math.round(n) : min));
+        }}
         className="h-7 w-16 text-right tabular-nums text-foreground"
       />
       {suffix}
